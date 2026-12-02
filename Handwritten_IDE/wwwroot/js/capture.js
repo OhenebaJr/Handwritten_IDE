@@ -6,6 +6,7 @@ const MIN_EMPTY_ROWS = 3;        // keep at least this many empty rows below the
 const ALLOWED_TYPES = ['pen'];   // stylus only for drawing
 const ALLOW_FINGER_SCROLL = true;
 const RECOGNIZE_DELAY_MS = 800;  // pause after the last pen-up before recognition runs
+const ERASER_RADIUS = 10;        // px around the pen tip that counts as touching a stroke in eraser mode
 
 const area = document.getElementById('area');
 const canvas = document.getElementById('ink');
@@ -14,12 +15,15 @@ const statusEl = document.getElementById('status');
 const lastEl = document.getElementById('lastStroke');
 const rowSummaryEl = document.getElementById('rowSummary');
 const recognizeStatusEl = document.getElementById('recognizeStatus');
+const eraserBtn = document.getElementById('eraserBtn');
 
 const strokes = [];
 let current = null;
 let nextId = 1;
 let rows = INITIAL_ROWS;
 let touchScroll = null;
+let eraserMode = false;          // false = pen writes, true = pen erases whole strokes
+let erasing = null;              // { id, changed } while the pen is down in eraser mode
 
 // ---- Recognition state ----
 const dirtyRows = new Set();     // rows with strokes not yet recognized
@@ -149,13 +153,16 @@ async function runRecognition() {
 
     try {
         const payload = { strokes: strokes.filter(s => rowsToSend.includes(s.row)) };
-        const res = await fetch('/api/recognize', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const results = await res.json();
+        let results = [];
+        if (payload.strokes.length > 0) {   // all strokes of these rows erased: nothing to recognize
+            const res = await fetch('/api/recognize', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            results = await res.json();
+        }
 
         if (myGeneration !== generation) return;   // Clear was pressed meanwhile
         for (const r of rowsToSend) recognizedRows[r] = '';
@@ -174,6 +181,45 @@ async function runRecognition() {
     }
 }
 
+// ---- Eraser ----
+function distToSegment(px, py, a, b) {
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const len2 = dx * dx + dy * dy;
+    let t = len2 === 0 ? 0 : ((px - a.x) * dx + (py - a.y) * dy) / len2;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy));
+}
+
+function strokeTouched(stroke, x, y) {
+    const pts = stroke.points;
+    if (pts.length === 1) return Math.hypot(x - pts[0].x, y - pts[0].y) <= ERASER_RADIUS;
+    for (let i = 1; i < pts.length; i++) {
+        if (distToSegment(x, y, pts[i - 1], pts[i]) <= ERASER_RADIUS) return true;
+    }
+    return false;
+}
+
+// Removes every stored stroke touched by the eraser at (x, y).
+// The row of each removed stroke is marked as changed so it is recognized again.
+function eraseAt(x, y) {
+    let removed = false;
+    for (let i = strokes.length - 1; i >= 0; i--) {
+        if (strokeTouched(strokes[i], x, y)) {
+            dirtyRows.add(strokes[i].row);
+            strokes.splice(i, 1);
+            removed = true;
+        }
+    }
+    return removed;
+}
+
+function setEraserMode(on) {
+    eraserMode = on;
+    eraserBtn.textContent = on ? 'Eraser: on' : 'Eraser: off';
+    eraserBtn.classList.toggle('active', on);
+    eraserBtn.setAttribute('aria-pressed', String(on));
+}
+
 // ---- Pointer handling ----
 canvas.addEventListener('pointerdown', e => {
     if (e.pointerType === 'touch' && ALLOW_FINGER_SCROLL) {
@@ -184,6 +230,12 @@ canvas.addEventListener('pointerdown', e => {
     if (!ALLOWED_TYPES.includes(e.pointerType)) return;
     e.preventDefault();
     canvas.setPointerCapture(e.pointerId);
+    if (eraserMode) {
+        const p = toPoint(e);
+        erasing = { id: e.pointerId, changed: false };
+        if (eraseAt(p.x, p.y)) { erasing.changed = true; redraw(); }
+        return;
+    }
     setInkStyle();
     current = { id: nextId++, pointerType: e.pointerType, row: null, points: [toPoint(e)] };
 });
@@ -192,6 +244,16 @@ canvas.addEventListener('pointermove', e => {
     if (touchScroll && e.pointerId === touchScroll.id) {
         area.scrollTop -= (e.clientY - touchScroll.lastY);
         touchScroll.lastY = e.clientY;
+        return;
+    }
+    if (erasing && e.pointerId === erasing.id) {
+        const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+        let removed = false;
+        for (const ev of (evs.length ? evs : [e])) {
+            const p = toPoint(ev);
+            if (eraseAt(p.x, p.y)) removed = true;
+        }
+        if (removed) { erasing.changed = true; redraw(); }
         return;
     }
     if (!current) return;
@@ -210,6 +272,15 @@ canvas.addEventListener('pointermove', e => {
 
 function endPointer(e) {
     if (touchScroll && e.pointerId === touchScroll.id) { touchScroll = null; return; }
+    if (erasing && e.pointerId === erasing.id) {
+        const changed = erasing.changed;
+        erasing = null;
+        if (changed) {
+            updateSummary();
+            scheduleRecognition();
+        }
+        return;
+    }
     if (!current) return;
     current.row = majorityRow(current.points);
     strokes.push(current);
@@ -252,6 +323,7 @@ area.addEventListener('touchend', e => {
 document.getElementById('clearBtn').addEventListener('click', () => {
     strokes.length = 0;
     current = null;
+    erasing = null;
     rows = INITIAL_ROWS;
     area.scrollTop = 0;
     resizeCanvas();
@@ -274,6 +346,8 @@ document.getElementById('exportBtn').addEventListener('click', () => {
     a.click();
     URL.revokeObjectURL(a.href);
 });
+
+eraserBtn.addEventListener('click', () => setEraserMode(!eraserMode));
 
 window.addEventListener('resize', resizeCanvas);
 resizeCanvas();

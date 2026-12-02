@@ -15,6 +15,12 @@ body {
     margin-bottom: .5rem;
 }
 
+    .toolbar button.active {
+        background: #1a73e8;
+        color: #fff;
+        border-color: #1a73e8;
+    }
+
 .writing-area {
     height: 65vh;
     overflow-y: auto;
