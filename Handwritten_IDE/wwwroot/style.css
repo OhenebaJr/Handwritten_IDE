@@ -28,8 +28,37 @@ body {
     background: #fff;
 }
 
+.sheet {
+    display: flex;
+    width: max-content;
+    min-width: 100%;
+}
+
+/* Row number column. Sticky so it stays visible when the area is scrolled sideways. */
+.gutter {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    flex: none;
+    box-sizing: border-box;
+    background: #f5f7fa;
+    border-right: 2px solid #7f8da0; /* the vertical line: writing starts right of it */
+    pointer-events: none; /* touches and pen go to the canvas below */
+}
+
+.gutter-cell {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-bottom: 1px solid #c8d4e3;
+    font: 11px sans-serif;
+    color: #6b7a8c;
+}
+
 #ink {
     display: block;
+    flex: none;
     width: 100%;
     height: 400px;
     border: 1px solid #888;

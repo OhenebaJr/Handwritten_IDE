@@ -6,10 +6,12 @@ const MIN_EMPTY_ROWS = 3;        // keep at least this many empty rows below the
 const ALLOWED_TYPES = ['pen'];   // stylus only for drawing
 const ALLOW_FINGER_SCROLL = true;
 const RECOGNIZE_DELAY_MS = 800;  // pause after the last pen-up before recognition runs
+const GUTTER_WIDTH = 44;         // px reserved at the left for the row numbers; strokes starting here are ignored
 const ERASER_RADIUS = 10;        // px around the pen tip that counts as touching a stroke in eraser mode
 
 const area = document.getElementById('area');
 const canvas = document.getElementById('ink');
+const gutter = document.getElementById('gutter');
 const ctx = canvas.getContext('2d');
 const statusEl = document.getElementById('status');
 const lastEl = document.getElementById('lastStroke');
@@ -44,7 +46,29 @@ function resizeCanvas() {
     canvas.width = w * dpr;
     canvas.height = h * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    buildGutter();
     redraw();
+}
+
+// Left edge of the writing zone of a row. Strokes starting left of it are ignored.
+// Per-row indentation will be added here later.
+function writeStartX(row) { return GUTTER_WIDTH; }
+
+// Row number squares: one cell per row, the gutter's right border is the vertical line.
+function buildGutter() {
+    gutter.style.height = canvasHeight() + 'px';
+    gutter.style.paddingTop = TOP_MARGIN + 'px';
+    gutter.style.width = GUTTER_WIDTH + 'px';
+    gutter.style.marginRight = -GUTTER_WIDTH + 'px';
+    gutter.textContent = '';
+    for (let r = 0; r < rows; r++) {
+        const cell = document.createElement('div');
+        cell.className = 'gutter-cell';
+        cell.dataset.row = r;
+        cell.style.height = LINE_HEIGHT + 'px';
+        cell.textContent = String(r + 1);
+        gutter.appendChild(cell);
+    }
 }
 
 function rowOfY(y) {
@@ -71,15 +95,12 @@ function drawRules() {
     const w = area.clientWidth;
     ctx.lineWidth = 1;
     ctx.strokeStyle = '#c8d4e3';
-    ctx.fillStyle = '#9aa7b8';
-    ctx.font = '11px sans-serif';
     for (let r = 0; r < rows; r++) {
         const y = TOP_MARGIN + (r + 1) * LINE_HEIGHT;
         ctx.beginPath();
-        ctx.moveTo(0, y);
+        ctx.moveTo(GUTTER_WIDTH, y);
         ctx.lineTo(w, y);
         ctx.stroke();
-        ctx.fillText(String(r + 1), 4, y - LINE_HEIGHT + 14);
     }
 }
 
@@ -229,15 +250,17 @@ canvas.addEventListener('pointerdown', e => {
     }
     if (!ALLOWED_TYPES.includes(e.pointerType)) return;
     e.preventDefault();
+    const start = toPoint(e);
+    if (start.x < writeStartX(rowOfY(start.y))) return;   // started in the gutter: ignore
     canvas.setPointerCapture(e.pointerId);
     if (eraserMode) {
-        const p = toPoint(e);
+        const p = start;
         erasing = { id: e.pointerId, changed: false };
         if (eraseAt(p.x, p.y)) { erasing.changed = true; redraw(); }
         return;
     }
     setInkStyle();
-    current = { id: nextId++, pointerType: e.pointerType, row: null, points: [toPoint(e)] };
+    current = { id: nextId++, pointerType: e.pointerType, row: null, points: [start] };
 });
 
 canvas.addEventListener('pointermove', e => {
