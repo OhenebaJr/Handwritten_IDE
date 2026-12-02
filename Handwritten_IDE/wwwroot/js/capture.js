@@ -169,7 +169,9 @@ function renderRecognized() {
     const last = withText.length ? Math.max(...withText) : -1;
     const lines = [];
     for (let r = 0; r <= last; r++) lines.push(recognizedRows[r] || '');
+    const before = editorApi.getCode();
     editorApi.setLines(lines);
+    if (lines.join('\n') !== before && window.viewApi) viewApi.markCodeUpdated();
 }
 
 async function runRecognition() {
@@ -378,6 +380,7 @@ document.getElementById('clearBtn').addEventListener('click', () => {
     dirtyRows.clear();
     for (const k of Object.keys(recognizedRows)) delete recognizedRows[k];
     renderRecognized();
+    if (window.viewApi) viewApi.clearCodeMarker();
     recognizeStatusEl.textContent = '';
     updateSummary();
 });
@@ -393,6 +396,9 @@ document.getElementById('exportBtn').addEventListener('click', () => {
 });
 
 eraserBtn.addEventListener('click', () => setEraserMode(!eraserMode));
+
+// The writing area has no size while it is hidden, so the canvas is rebuilt when it is shown again
+window.addEventListener('viewchange', e => { if (e.detail.view === 'write') resizeCanvas(); });
 
 window.addEventListener('resize', resizeCanvas);
 resizeCanvas();

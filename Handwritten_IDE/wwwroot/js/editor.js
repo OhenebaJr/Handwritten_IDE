@@ -15,6 +15,9 @@
         },
         getCode() {
             return pendingText;
+        },
+        layout() {
+            if (editor) editor.layout();   // needed after the editor was hidden
         }
     };
 
@@ -24,8 +27,7 @@
 
         // Remove old markers straight away, they may point to outdated positions
         monaco.editor.setModelMarkers(editor.getModel(), 'roslyn', []);
-        if (!code.trim())
-        {
+        if (!code.trim()) {
             showProblems([]);
             return;
         }

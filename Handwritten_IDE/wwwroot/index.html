@@ -10,10 +10,12 @@
 <body>
     <h1>Stroke capture prototype</h1>
     <div class="toolbar">
+        <button id="viewBtn"><span id="viewLabel">Show code</span><span id="codeDot" class="dot" hidden></span></button>
         <button id="eraserBtn" aria-pressed="false">Eraser: off</button>
         <button id="clearBtn">Clear</button>
         <button id="exportBtn">Export JSON</button>
         <span id="status">Strokes: 0 | Rows: 0</span>
+        <span id="recognizeStatus"></span>
     </div>
 
     <div id="area" class="writing-area">
@@ -23,8 +25,10 @@
         </div>
     </div>
 
-    <h3>Recognized code <span id="recognizeStatus"></span></h3>
-    <div id="editor"></div>
+    <div id="codeView" hidden>
+        <h3>Recognized code</h3>
+        <div id="editor"></div>
+    </div>
 
     <div class="toolbar">
         <button id="runBtn">Run</button>
@@ -51,6 +55,7 @@
     <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs/loader.js"></script>
     <script src="js/editor.js"></script>
     <script src="js/run.js"></script>
+    <script src="js/view.js"></script>
     <script src="js/capture.js"></script>
 </body>
 </html>

@@ -21,6 +21,20 @@ body {
         border-color: #1a73e8;
     }
 
+.dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-left: 6px;
+    border-radius: 50%;
+    background: #e8710a; /* recognized code was updated while the writing view was open */
+    vertical-align: middle;
+}
+
+    .dot[hidden] {
+        display: none;
+    }
+
 .writing-area {
     height: 65vh;
     overflow: auto; /* scrolls both ways; the sheet grows to the right as the line gets longer */
