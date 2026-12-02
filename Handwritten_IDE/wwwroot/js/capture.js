@@ -7,6 +7,7 @@ const ALLOWED_TYPES = ['pen'];   // stylus only for drawing
 const ALLOW_FINGER_SCROLL = true;
 const RECOGNIZE_DELAY_MS = 800;  // pause after the last pen-up before recognition runs
 const GUTTER_WIDTH = 44;         // px reserved at the left for the row numbers; strokes starting here are ignored
+const RIGHT_PADDING = 200;       // px of empty space kept to the right of the rightmost stroke
 const ERASER_RADIUS = 10;        // px around the pen tip that counts as touching a stroke in eraser mode
 
 const area = document.getElementById('area');
@@ -24,6 +25,7 @@ let current = null;
 let nextId = 1;
 let rows = INITIAL_ROWS;
 let touchScroll = null;
+let contentWidth = 0;            // canvas width needed by the strokes (grows to the right, never shrinks)
 let eraserMode = false;          // false = pen writes, true = pen erases whole strokes
 let erasing = null;              // { id, changed } while the pen is down in eraser mode
 
@@ -36,10 +38,18 @@ let generation = 0;              // bumped on Clear so late responses are ignore
 
 // ---- Layout ----
 function canvasHeight() { return TOP_MARGIN + rows * LINE_HEIGHT; }
+function canvasWidth() { return Math.max(area.clientWidth, contentWidth); }
+
+// Makes sure there is RIGHT_PADDING of empty space right of x. Returns true if the canvas has to grow.
+function growWidthFor(x) {
+    if (x + RIGHT_PADDING <= canvasWidth()) return false;
+    contentWidth = x + RIGHT_PADDING;
+    return true;
+}
 
 function resizeCanvas() {
     const dpr = window.devicePixelRatio || 1;
-    const w = area.clientWidth;
+    const w = canvasWidth();
     const h = canvasHeight();
     canvas.style.width = w + 'px';
     canvas.style.height = h + 'px';
@@ -92,7 +102,7 @@ function majorityRow(points) {
 
 // ---- Drawing ----
 function drawRules() {
-    const w = area.clientWidth;
+    const w = canvasWidth();
     ctx.lineWidth = 1;
     ctx.strokeStyle = '#c8d4e3';
     for (let r = 0; r < rows; r++) {
@@ -121,7 +131,7 @@ function setInkStyle() {
 }
 
 function redraw() {
-    ctx.clearRect(0, 0, area.clientWidth, canvasHeight());
+    ctx.clearRect(0, 0, canvasWidth(), canvasHeight());
     drawRules();
     setInkStyle();
     for (const s of strokes) drawStroke(s.points);
@@ -245,13 +255,15 @@ function setEraserMode(on) {
 canvas.addEventListener('pointerdown', e => {
     if (e.pointerType === 'touch' && ALLOW_FINGER_SCROLL) {
         canvas.setPointerCapture(e.pointerId);
-        touchScroll = { id: e.pointerId, lastY: e.clientY };
+        touchScroll = { id: e.pointerId, lastX: e.clientX, lastY: e.clientY };
         return;
     }
     if (!ALLOWED_TYPES.includes(e.pointerType)) return;
     e.preventDefault();
     const start = toPoint(e);
-    if (start.x < writeStartX(rowOfY(start.y))) return;   // started in the gutter: ignore
+    // Ignore strokes that start in the gutter. The gutter stays fixed on screen when the area is
+    // scrolled sideways, so it is checked in screen position as well as in canvas position.
+    if (start.x < writeStartX(rowOfY(start.y)) || start.x - area.scrollLeft < GUTTER_WIDTH) return;
     canvas.setPointerCapture(e.pointerId);
     if (eraserMode) {
         const p = start;
@@ -265,7 +277,9 @@ canvas.addEventListener('pointerdown', e => {
 
 canvas.addEventListener('pointermove', e => {
     if (touchScroll && e.pointerId === touchScroll.id) {
+        area.scrollLeft -= (e.clientX - touchScroll.lastX);
         area.scrollTop -= (e.clientY - touchScroll.lastY);
+        touchScroll.lastX = e.clientX;
         touchScroll.lastY = e.clientY;
         return;
     }
@@ -310,10 +324,16 @@ function endPointer(e) {
     lastEl.textContent = JSON.stringify(current, null, 1);
 
     // Grow the writing area so there are always empty rows below the last used one
+    // and empty space to the right of the rightmost stroke
+    let needResize = false;
     if (current.row + 1 + MIN_EMPTY_ROWS > rows) {
         rows = current.row + 1 + MIN_EMPTY_ROWS;
-        resizeCanvas();
+        needResize = true;
     }
+    let maxX = 0;
+    for (const p of current.points) if (p.x > maxX) maxX = p.x;
+    if (growWidthFor(maxX)) needResize = true;
+    if (needResize) resizeCanvas();
     dirtyRows.add(current.row);
     scheduleRecognition();
     current = null;
@@ -348,7 +368,9 @@ document.getElementById('clearBtn').addEventListener('click', () => {
     current = null;
     erasing = null;
     rows = INITIAL_ROWS;
+    contentWidth = 0;
     area.scrollTop = 0;
+    area.scrollLeft = 0;
     resizeCanvas();
     lastEl.textContent = '(none yet)';
     generation++;
