@@ -8,6 +8,8 @@ const ALLOW_FINGER_SCROLL = true;
 const RECOGNIZE_DELAY_MS = 800;  // pause after the last pen-up before recognition runs
 const GUTTER_WIDTH = 44;         // px reserved at the left for the row numbers; strokes starting here are ignored
 const RIGHT_PADDING = 200;       // px of empty space kept to the right of the rightmost stroke
+const TAP_SLOP = 10;             // px a pen/finger may move and still count as a tap on a row number
+const TAP_MAX_MS = 500;          // longest press that still counts as a tap
 const ERASER_RADIUS = 10;        // px around the pen tip that counts as touching a stroke in eraser mode
 
 const area = document.getElementById('area');
@@ -35,6 +37,8 @@ const recognizedRows = {};       // row index -> recognized text
 let recognizeTimer = null;
 let recognizeInFlight = false;
 let generation = 0;              // bumped on Clear so late responses are ignored
+let layoutVersion = 0;           // bumped when rows are inserted or deleted, so late responses are ignored
+let gutterTap = null;            // { id, row, x, y, t } while a pointer is down on a row number
 
 // ---- Layout ----
 function canvasHeight() { return TOP_MARGIN + rows * LINE_HEIGHT; }
@@ -181,6 +185,7 @@ async function runRecognition() {
     const rowsToSend = [...dirtyRows];
     dirtyRows.clear();
     const myGeneration = generation;
+    const myLayout = layoutVersion;
     recognizeInFlight = true;
     recognizeStatusEl.textContent = '(recognizing...)';
 
@@ -198,6 +203,10 @@ async function runRecognition() {
         }
 
         if (myGeneration !== generation) return;   // Clear was pressed meanwhile
+        if (myLayout !== layoutVersion) {          // rows were inserted/deleted meanwhile: row numbers are outdated
+            markAllRowsDirty();
+            return;
+        }
         for (const r of rowsToSend) recognizedRows[r] = '';
         for (const rr of results) recognizedRows[rr.row] = rr.text;
         renderRecognized();
@@ -205,7 +214,8 @@ async function runRecognition() {
     } catch (err) {
         // Put the rows back so the next pause retries them
         if (myGeneration === generation) {
-            rowsToSend.forEach(r => dirtyRows.add(r));
+            if (myLayout !== layoutVersion) markAllRowsDirty();
+            else rowsToSend.forEach(r => dirtyRows.add(r));
             recognizeStatusEl.textContent = `(recognition failed: ${err.message})`;
         }
     } finally {
@@ -255,6 +265,18 @@ function setEraserMode(on) {
 
 // ---- Pointer handling ----
 canvas.addEventListener('pointerdown', e => {
+    // Pen or finger down on a row number: remember it, a short tap opens the row menu.
+    // A finger drag on the numbers still scrolls the area.
+    const g = toPoint(e);
+    if (g.x - area.scrollLeft < GUTTER_WIDTH && (e.pointerType === 'touch' || ALLOWED_TYPES.includes(e.pointerType))) {
+        e.preventDefault();
+        canvas.setPointerCapture(e.pointerId);
+        gutterTap = { id: e.pointerId, row: rowOfY(g.y), x: e.clientX, y: e.clientY, t: e.timeStamp };
+        if (e.pointerType === 'touch' && ALLOW_FINGER_SCROLL) {
+            touchScroll = { id: e.pointerId, lastX: e.clientX, lastY: e.clientY };
+        }
+        return;
+    }
     if (e.pointerType === 'touch' && ALLOW_FINGER_SCROLL) {
         canvas.setPointerCapture(e.pointerId);
         touchScroll = { id: e.pointerId, lastX: e.clientX, lastY: e.clientY };
@@ -310,6 +332,16 @@ canvas.addEventListener('pointermove', e => {
 });
 
 function endPointer(e) {
+    if (gutterTap && e.pointerId === gutterTap.id) {
+        const g = gutterTap;
+        gutterTap = null;
+        if (touchScroll && touchScroll.id === e.pointerId) touchScroll = null;
+        const isTap = e.type === 'pointerup'
+            && Math.hypot(e.clientX - g.x, e.clientY - g.y) <= TAP_SLOP
+            && e.timeStamp - g.t <= TAP_MAX_MS;
+        if (isTap && window.rowMenu) rowMenu.open(g.row);
+        return;
+    }
     if (touchScroll && e.pointerId === touchScroll.id) { touchScroll = null; return; }
     if (erasing && e.pointerId === erasing.id) {
         const changed = erasing.changed;
@@ -365,6 +397,77 @@ area.addEventListener('touchend', e => {
 }, { passive: false });
 
 // ---- Buttons ----
+// ---- Row operations (used by the row menu in rowmenu.js) ----
+function markAllRowsDirty() {
+    for (const s of strokes) dirtyRows.add(s.row);
+    if (dirtyRows.size > 0) scheduleRecognition();
+}
+
+// Moves the strokes' row numbers in the recognized text and in the pending list.
+// fn(oldRow) returns the new row number, or null if the row is gone.
+function remapRows(fn) {
+    const moved = {};
+    for (const k of Object.keys(recognizedRows)) {
+        const nk = fn(Number(k));
+        if (nk !== null) moved[nk] = recognizedRows[k];
+        delete recognizedRows[k];
+    }
+    Object.assign(recognizedRows, moved);
+    const pending = [...dirtyRows];
+    dirtyRows.clear();
+    for (const r of pending) {
+        const nr = fn(r);
+        if (nr !== null) dirtyRows.add(nr);
+    }
+}
+
+// Keeps the empty rows below the last used row and rebuilds everything that shows rows.
+function rowsChanged() {
+    layoutVersion++;
+    let last = -1;
+    for (const s of strokes) if (s.row > last) last = s.row;
+    rows = Math.max(rows, INITIAL_ROWS, last + 1 + MIN_EMPTY_ROWS);
+    resizeCanvas();
+    renderRecognized();
+    updateSummary();
+}
+
+// New empty row at index `at`. Rows from `at` downwards move one row down; their strokes
+// and recognized text move with them, so they do not need to be recognized again.
+function insertRow(at) {
+    for (const s of strokes) {
+        if (s.row >= at) {
+            s.row += 1;
+            for (const p of s.points) p.y += LINE_HEIGHT;
+        }
+    }
+    remapRows(r => (r >= at ? r + 1 : r));
+    rows += 1;
+    rowsChanged();
+}
+
+// Removes row r with its strokes. Rows below move one row up.
+function deleteRow(r) {
+    for (let i = strokes.length - 1; i >= 0; i--) {
+        if (strokes[i].row === r) strokes.splice(i, 1);
+    }
+    for (const s of strokes) {
+        if (s.row > r) {
+            s.row -= 1;
+            for (const p of s.points) p.y -= LINE_HEIGHT;
+        }
+    }
+    remapRows(k => (k === r ? null : (k > r ? k - 1 : k)));
+    rows = Math.max(INITIAL_ROWS, rows - 1);
+    rowsChanged();
+}
+
+window.rowApi = {
+    insertRow,
+    deleteRow,
+    rowHasStrokes: r => strokes.some(s => s.row === r)
+};
+
 document.getElementById('clearBtn').addEventListener('click', () => {
     strokes.length = 0;
     current = null;
