@@ -192,6 +192,14 @@ pre {
             background: #e6eefb;
         }
 
+        .row-menu button:disabled {
+            color: #9aa3ae;
+        }
+
+            .row-menu button:disabled:active {
+                background: transparent;
+            }
+
         .row-menu button.danger {
             color: #b3261e;
         }

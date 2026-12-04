@@ -10,6 +10,8 @@ const GUTTER_WIDTH = 44;         // px reserved at the left for the row numbers;
 const RIGHT_PADDING = 200;       // px of empty space kept to the right of the rightmost stroke
 const TAP_SLOP = 10;             // px a pen/finger may move and still count as a tap on a row number
 const TAP_MAX_MS = 500;          // longest press that still counts as a tap
+const INDENT_WIDTH = 40;         // px of one indent step on the canvas (equals INDENT_SPACES spaces in the code)
+const INDENT_SPACES = 4;         // spaces added to the recognized text per indent step
 const ERASER_RADIUS = 10;        // px around the pen tip that counts as touching a stroke in eraser mode
 
 const area = document.getElementById('area');
@@ -34,6 +36,7 @@ let erasing = null;              // { id, changed } while the pen is down in era
 // ---- Recognition state ----
 const dirtyRows = new Set();     // rows with strokes not yet recognized
 const recognizedRows = {};       // row index -> recognized text
+const rowIndent = {};            // row index -> indent steps (missing = 0)
 let recognizeTimer = null;
 let recognizeInFlight = false;
 let generation = 0;              // bumped on Clear so late responses are ignored
@@ -65,8 +68,8 @@ function resizeCanvas() {
 }
 
 // Left edge of the writing zone of a row. Strokes starting left of it are ignored.
-// Per-row indentation will be added here later.
-function writeStartX(row) { return GUTTER_WIDTH; }
+// Indented rows start further right.
+function writeStartX(row) { return GUTTER_WIDTH + (rowIndent[row] || 0) * INDENT_WIDTH; }
 
 // Row number squares: one cell per row, the gutter's right border is the vertical line.
 function buildGutter() {
@@ -116,6 +119,20 @@ function drawRules() {
         ctx.lineTo(w, y);
         ctx.stroke();
     }
+
+    // Dashed "start writing here" line on indented rows (the gutter line is solid)
+    ctx.strokeStyle = '#7f8da0';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 4]);
+    for (let r = 0; r < rows; r++) {
+        if (!rowIndent[r]) continue;
+        const x = writeStartX(r);
+        ctx.beginPath();
+        ctx.moveTo(x, TOP_MARGIN + r * LINE_HEIGHT);
+        ctx.lineTo(x, TOP_MARGIN + (r + 1) * LINE_HEIGHT);
+        ctx.stroke();
+    }
+    ctx.setLineDash([]);
 }
 
 function drawStroke(points) {
@@ -172,7 +189,11 @@ function renderRecognized() {
     const withText = Object.keys(recognizedRows).map(Number).filter(r => recognizedRows[r]);
     const last = withText.length ? Math.max(...withText) : -1;
     const lines = [];
-    for (let r = 0; r <= last; r++) lines.push(recognizedRows[r] || '');
+    for (let r = 0; r <= last; r++) {
+        const text = recognizedRows[r] || '';
+        // The recognizer only returns the words; the row's indentation is added as spaces
+        lines.push(text ? ' '.repeat((rowIndent[r] || 0) * INDENT_SPACES) + text : '');
+    }
     const before = editorApi.getCode();
     editorApi.setLines(lines);
     if (lines.join('\n') !== before && window.viewApi) viewApi.markCodeUpdated();
@@ -287,7 +308,9 @@ canvas.addEventListener('pointerdown', e => {
     const start = toPoint(e);
     // Ignore strokes that start in the gutter. The gutter stays fixed on screen when the area is
     // scrolled sideways, so it is checked in screen position as well as in canvas position.
-    if (start.x < writeStartX(rowOfY(start.y)) || start.x - area.scrollLeft < GUTTER_WIDTH) return;
+    // The eraser may start anywhere right of the gutter; pen strokes must start right of the row's start line.
+    if (start.x - area.scrollLeft < GUTTER_WIDTH) return;
+    if (!eraserMode && start.x < writeStartX(rowOfY(start.y))) return;
     canvas.setPointerCapture(e.pointerId);
     if (eraserMode) {
         const p = start;
@@ -413,6 +436,13 @@ function remapRows(fn) {
         delete recognizedRows[k];
     }
     Object.assign(recognizedRows, moved);
+    const movedIndent = {};
+    for (const k of Object.keys(rowIndent)) {
+        const nk = fn(Number(k));
+        if (nk !== null) movedIndent[nk] = rowIndent[k];
+        delete rowIndent[k];
+    }
+    Object.assign(rowIndent, movedIndent);
     const pending = [...dirtyRows];
     dirtyRows.clear();
     for (const r of pending) {
@@ -462,9 +492,33 @@ function deleteRow(r) {
     rowsChanged();
 }
 
+// Moves the handwriting of row r by `steps` indent steps (negative = left) and updates the row's indent.
+// Only this row is changed. The recognized words stay the same, so nothing is recognized again;
+// the spaces are added when the code is shown in the editor.
+function changeIndent(r, steps) {
+    const level = (rowIndent[r] || 0) + steps;
+    if (level < 0) return;
+    const dx = steps * INDENT_WIDTH;
+    let maxX = 0;
+    for (const s of strokes) {
+        if (s.row !== r) continue;
+        for (const p of s.points) {
+            p.x += dx;
+            if (p.x > maxX) maxX = p.x;
+        }
+    }
+    if (level === 0) delete rowIndent[r]; else rowIndent[r] = level;
+    growWidthFor(maxX);
+    resizeCanvas();
+    renderRecognized();
+}
+
 window.rowApi = {
     insertRow,
     deleteRow,
+    indentRow: r => changeIndent(r, 1),
+    unindentRow: r => changeIndent(r, -1),
+    getIndent: r => rowIndent[r] || 0,
     rowHasStrokes: r => strokes.some(s => s.row === r)
 };
 
@@ -482,6 +536,7 @@ document.getElementById('clearBtn').addEventListener('click', () => {
     clearTimeout(recognizeTimer);
     dirtyRows.clear();
     for (const k of Object.keys(recognizedRows)) delete recognizedRows[k];
+    for (const k of Object.keys(rowIndent)) delete rowIndent[k];
     renderRecognized();
     if (window.viewApi) viewApi.clearCodeMarker();
     recognizeStatusEl.textContent = '';

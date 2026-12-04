@@ -25,11 +25,12 @@
         row = null;
     }
 
-    function addButton(label, onClick, className) {
+    function addButton(label, onClick, className, disabled) {
         const b = document.createElement('button');
         b.type = 'button';
         b.textContent = label;
         if (className) b.className = className;
+        b.disabled = !!disabled;
         b.addEventListener('click', onClick);
         menu.appendChild(b);
     }
@@ -39,6 +40,9 @@
         const r = row;
         addButton('Insert row above', () => { close(); rowApi.insertRow(r); });
         addButton('Insert row below', () => { close(); rowApi.insertRow(r + 1); });
+        addButton('Add indentation', () => { close(); rowApi.indentRow(r); });
+        // Greyed out when there is nothing to remove
+        addButton('Remove indentation', () => { close(); rowApi.unindentRow(r); }, '', rowApi.getIndent(r) === 0);
         addButton('Delete row', () => {
             // An empty row has nothing to lose, so it is deleted without asking
             if (!rowApi.rowHasStrokes(r)) { close(); rowApi.deleteRow(r); return; }
