@@ -98,8 +98,17 @@ public static class RunService
 
         if (!emit.Success)
         {
-            outgoing.TryWrite(new Msg("finished", Status: "compile-error",
-                Diagnostics: CodeAnalysisService.Validate(code)));
+            var diagnostics = CodeAnalysisService.Validate(code);
+            if (diagnostics.Any(d => d.Severity == "Error"))
+            {
+                outgoing.TryWrite(new Msg("finished", Status: "compile-error", Diagnostics: diagnostics));
+            }
+            else
+            {
+                // The only error was the missing entry point (CS5001): there is nothing to run yet
+                outgoing.TryWrite(new Msg("finished", Status: "compile-error",
+                    Error: "Nothing to run: the code has no statements and no Main method."));
+            }
             return;
         }
 

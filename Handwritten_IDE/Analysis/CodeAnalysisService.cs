@@ -43,6 +43,11 @@ public static class CodeAnalysisService
                 nullableContextOptions: NullableContextOptions.Disable));
     }
 
+    // CS5001: "Program does not contain a static 'Main' method suitable for an entry point".
+    // It describes the whole program, not a line, and appears for any snippet without statements
+    // (for example only a comment). It is left out of the live validation; Run reports it separately.
+    private const string NoEntryPointId = "CS5001";
+
     public static List<CodeDiagnostic> Validate(string code)
     {
         var compilation = CreateCompilation(code);
@@ -50,6 +55,7 @@ public static class CodeAnalysisService
         return compilation.GetDiagnostics()
             .Where(d => d.Severity == DiagnosticSeverity.Error
                      || d.Severity == DiagnosticSeverity.Warning)
+            .Where(d => d.Id != NoEntryPointId)
             .Select(d =>
             {
                 var span = d.Location.GetLineSpan();
