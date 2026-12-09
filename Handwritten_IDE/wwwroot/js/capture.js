@@ -36,6 +36,7 @@ let erasing = null;              // { id, changed } while the pen is down in era
 // ---- Recognition state ----
 const dirtyRows = new Set();     // rows with strokes not yet recognized
 const recognizedRows = {};       // row index -> recognized text
+const recognizedWords = {};      // row index -> words from the recognizer: [{ candidates, x, y, width, height }]
 const rowIndent = {};            // row index -> indent steps (missing = 0)
 let recognizeTimer = null;
 let recognizeInFlight = false;
@@ -197,6 +198,7 @@ function renderRecognized() {
     const before = editorApi.getCode();
     editorApi.setLines(lines);
     if (lines.join('\n') !== before && window.viewApi) viewApi.markCodeUpdated();
+    if (window.debugApi) debugApi.refresh();
 }
 
 async function runRecognition() {
@@ -228,8 +230,8 @@ async function runRecognition() {
             markAllRowsDirty();
             return;
         }
-        for (const r of rowsToSend) recognizedRows[r] = '';
-        for (const rr of results) recognizedRows[rr.row] = rr.text;
+        for (const r of rowsToSend) { recognizedRows[r] = ''; delete recognizedWords[r]; }
+        for (const rr of results) { recognizedRows[rr.row] = rr.text; recognizedWords[rr.row] = rr.words; }
         renderRecognized();
         recognizeStatusEl.textContent = '';
     } catch (err) {
@@ -436,6 +438,17 @@ function remapRows(fn) {
         delete recognizedRows[k];
     }
     Object.assign(recognizedRows, moved);
+    const movedWords = {};
+    for (const k of Object.keys(recognizedWords)) {
+        const nk = fn(Number(k));
+        if (nk !== null) {
+            const dy = (nk - Number(k)) * LINE_HEIGHT;   // the strokes of the row moved by the same amount
+            for (const w of recognizedWords[k]) w.y += dy;
+            movedWords[nk] = recognizedWords[k];
+        }
+        delete recognizedWords[k];
+    }
+    Object.assign(recognizedWords, movedWords);
     const movedIndent = {};
     for (const k of Object.keys(rowIndent)) {
         const nk = fn(Number(k));
@@ -507,11 +520,16 @@ function changeIndent(r, steps) {
             if (p.x > maxX) maxX = p.x;
         }
     }
+    for (const w of recognizedWords[r] || []) w.x += dx;
     if (level === 0) delete rowIndent[r]; else rowIndent[r] = level;
     growWidthFor(maxX);
     resizeCanvas();
     renderRecognized();
 }
+
+// Read access for debugwords.js. The objects are changed in place and never replaced,
+// so these references stay valid.
+window.recognitionData = { rows: recognizedRows, words: recognizedWords, indent: rowIndent };
 
 window.rowApi = {
     insertRow,
@@ -536,6 +554,7 @@ document.getElementById('clearBtn').addEventListener('click', () => {
     clearTimeout(recognizeTimer);
     dirtyRows.clear();
     for (const k of Object.keys(recognizedRows)) delete recognizedRows[k];
+    for (const k of Object.keys(recognizedWords)) delete recognizedWords[k];
     for (const k of Object.keys(rowIndent)) delete rowIndent[k];
     renderRecognized();
     if (window.viewApi) viewApi.clearCodeMarker();

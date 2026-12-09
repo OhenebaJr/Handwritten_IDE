@@ -14,6 +14,7 @@
         <button id="eraserBtn" aria-pressed="false">Eraser: off</button>
         <button id="clearBtn">Clear</button>
         <button id="exportBtn">Export JSON</button>
+        <button id="debugBtn" aria-pressed="false">Debug words: off</button>
         <span id="status">Strokes: 0 | Rows: 0</span>
         <span id="recognizeStatus"></span>
     </div>
@@ -47,6 +48,21 @@
         <button id="inputSend">Send</button>
     </div>
 
+    <div id="debugPanel" class="debug-panel" hidden>
+        <div class="toolbar">
+            <h3>Recognized words and candidates</h3>
+            <button id="dumpBtn">Export recognition dump</button>
+        </div>
+        <div class="debug-scroll">
+            <table id="debugTable">
+                <thead>
+                    <tr><th>Row</th><th>#</th><th>Best</th><th>Candidates</th><th>Count</th><th>Box x, y, w, h</th></tr>
+                </thead>
+                <tbody id="debugBody"></tbody>
+            </table>
+        </div>
+    </div>
+
     <h3>Strokes per row</h3>
     <pre id="rowSummary">(none yet)</pre>
     <h3>Last Stroke</h3>
@@ -57,6 +73,7 @@
     <script src="js/run.js"></script>
     <script src="js/view.js"></script>
     <script src="js/rowmenu.js"></script>
+    <script src="js/debugwords.js"></script>
     <script src="js/capture.js"></script>
 </body>
 </html>

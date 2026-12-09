@@ -213,3 +213,44 @@ pre {
     .row-menu[hidden], .menu-backdrop[hidden] {
         display: none;
     }
+
+/* Debug panel: recognized words and their candidates */
+.debug-panel h3 {
+    margin: .5rem 0;
+}
+
+.debug-scroll {
+    max-height: 260px;
+    overflow: auto;
+    background: #f4f4f4;
+    -webkit-user-select: text;
+    user-select: text;
+}
+
+#debugTable {
+    border-collapse: collapse;
+    font-size: 13px;
+    width: 100%;
+}
+
+    #debugTable th, #debugTable td {
+        border-bottom: 1px solid #ddd;
+        padding: 3px 8px;
+        text-align: left;
+        vertical-align: top;
+        font-family: Consolas, monospace;
+    }
+
+    #debugTable th {
+        position: sticky;
+        top: 0;
+        background: #e6e6e6;
+    }
+
+    #debugTable td.best {
+        font-weight: bold;
+    }
+
+    #debugTable td.cands span.first {
+        font-weight: bold;
+    }
