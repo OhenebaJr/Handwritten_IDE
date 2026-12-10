@@ -254,3 +254,14 @@ pre {
     #debugTable td.cands span.first {
         font-weight: bold;
     }
+
+    #debugTable td.flag {
+        color: #c5221f;
+        font-weight: bold;
+    }
+
+#debugStatus {
+    font-size: 13px;
+    font-weight: normal;
+    color: #555;
+}

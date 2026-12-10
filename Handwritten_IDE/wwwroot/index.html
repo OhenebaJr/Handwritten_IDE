@@ -50,13 +50,13 @@
 
     <div id="debugPanel" class="debug-panel" hidden>
         <div class="toolbar">
-            <h3>Recognized words and candidates</h3>
+            <h3>Recognized words and candidates <span id="debugStatus"></span></h3>
             <button id="dumpBtn">Export recognition dump</button>
         </div>
         <div class="debug-scroll">
             <table id="debugTable">
                 <thead>
-                    <tr><th>Row</th><th>#</th><th>Best</th><th>Candidates</th><th>Count</th><th>Box x, y, w, h</th></tr>
+                    <tr><th>Row</th><th>#</th><th>Best</th><th>Candidates</th><th>Count</th><th>Roslyn</th><th>Unknown names</th><th>Box x, y, w, h</th></tr>
                 </thead>
                 <tbody id="debugBody"></tbody>
             </table>
@@ -73,6 +73,7 @@
     <script src="js/run.js"></script>
     <script src="js/view.js"></script>
     <script src="js/rowmenu.js"></script>
+    <script src="js/wordanalysis.js"></script>
     <script src="js/debugwords.js"></script>
     <script src="js/capture.js"></script>
 </body>
