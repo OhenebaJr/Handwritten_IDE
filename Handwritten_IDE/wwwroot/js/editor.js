@@ -6,6 +6,8 @@
     let editor = null;
     let pendingText = '';
     let validationId = 0;   // bumped on every change so late responses are ignored
+    let marks = [];         // uncertain words to highlight: { row, index, kind, startColumn, endColumn, ... }
+    let marksCollection = null;
 
     window.editorApi = {
         setLines(lines) {
@@ -18,8 +20,40 @@
         },
         layout() {
             if (editor) editor.layout();   // needed after the editor was hidden
+        },
+        // Highlights uncertain words. kind is 'roslyn', 'vocab' or 'both' (see uncertain.js).
+        // Monaco moves the highlights along if the text is edited.
+        setMarks(newMarks) {
+            marks = newMarks;
+            applyMarks();
         }
     };
+
+    function applyMarks() {
+        if (!editor) return;                 // applied again once the editor exists
+        const model = editor.getModel();
+        const decorations = marks.map(m => ({
+            range: model.validateRange(new monaco.Range(m.row + 1, m.startColumn, m.row + 1, m.endColumn)),
+            options: { inlineClassName: 'word-' + m.kind }
+        }));
+        if (!marksCollection) marksCollection = editor.createDecorationsCollection();
+        marksCollection.set(decorations);   // ranges come back in the same order as marks
+    }
+
+    // Tapping a highlighted word opens the alternatives list (correction.js)
+    function handleMouseDown(e) {
+        if (!marksCollection || !e.target.position || !window.correctionUi) return;
+        const ranges = marksCollection.getRanges();
+        const i = ranges.findIndex(r => r.containsPosition(e.target.position));
+        if (i < 0) return;
+
+        const pos = editor.getScrolledVisiblePosition(ranges[i].getStartPosition());
+        const box = editor.getDomNode().getBoundingClientRect();
+        correctionUi.open(marks[i], { x: box.left + pos.left, top: box.top + pos.top, bottom: box.top + pos.top + pos.height });
+
+        // The tap should not bring up the on-screen keyboard
+        setTimeout(() => { const t = editor.getDomNode().querySelector('textarea'); if (t) t.blur(); }, 0);
+    }
 
     async function validate(code) {
         const myId = ++validationId;
@@ -117,6 +151,8 @@
             scrollBeyondLastLine: false,
             fontSize: 14
         });
+        applyMarks();
+        editor.onMouseDown(handleMouseDown);
         validate(pendingText);
     });
 })();

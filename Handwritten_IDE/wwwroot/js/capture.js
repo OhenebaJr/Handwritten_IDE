@@ -199,6 +199,7 @@ function renderRecognized() {
     editorApi.setLines(lines);
     if (lines.join('\n') !== before && window.viewApi) viewApi.markCodeUpdated();
     if (window.debugApi) debugApi.refresh();
+    if (window.uncertainApi) uncertainApi.refresh();
 }
 
 async function runRecognition() {
@@ -526,6 +527,36 @@ function changeIndent(r, steps) {
     resizeCanvas();
     renderRecognized();
 }
+
+// Corrections made from the alternatives list (correction.js). A corrected or kept word is marked
+// "checked": it is no longer highlighted as uncertain. original keeps the recognizer's first reading.
+function rowTextFromWords(row) {
+    return (recognizedWords[row] || []).map(w => w.candidates[0] || '').join(' ');
+}
+
+window.correctionApi = {
+    // Use the k-th candidate of the word instead of the best one
+    choose(row, index, k) {
+        const w = (recognizedWords[row] || [])[index];
+        if (!w || !w.candidates[k]) return;
+        if (w.original === undefined) w.original = w.candidates[0];
+        const [chosen] = w.candidates.splice(k, 1);
+        w.candidates.unshift(chosen);
+        w.checked = true;
+        w.method = 'candidate';
+        recognizedRows[row] = rowTextFromWords(row);
+        renderRecognized();
+    },
+    // The recognizer's reading is what was written; stop flagging it
+    keep(row, index) {
+        const w = (recognizedWords[row] || [])[index];
+        if (!w) return;
+        if (w.original === undefined) w.original = w.candidates[0];
+        w.checked = true;
+        w.method = 'kept';
+        renderRecognized();
+    }
+};
 
 // Read access for debugwords.js. The objects are changed in place and never replaced,
 // so these references stay valid.

@@ -99,7 +99,7 @@
         });
     }
 
-    // Returns { code, rows: { r: [ { roslyn: [diag], unknownNames: [string] } ] } }
+    // Returns { code, rows: { r: [ { range, roslyn: [diag], unknownNames: [string] } ] } }
     function analyse(data, diagnostics, indentSpaces) {
         const { lines, ranges } = buildCode(data, indentSpaces);
         const tokensByLine = lines.map(tokenize);
@@ -114,6 +114,7 @@
         Object.keys(ranges).forEach(key => {
             const r = Number(key);
             rows[r] = ranges[r].map(rg => ({
+                range: rg,                           // { start, end } 1-based columns, end exclusive
                 roslyn: diagnosticsFor(diagnostics || [], r + 1, rg.start, rg.end),
                 unknownNames: []
             }));

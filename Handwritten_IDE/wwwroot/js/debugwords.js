@@ -128,6 +128,9 @@
                         candidateCount: (w.candidates || []).length,
                         roslyn: info.roslyn.map(d => ({ severity: d.severity, id: d.id, message: d.message })),
                         unknownNames: info.unknownNames,
+                        checked: !!w.checked,
+                        method: w.method || null,
+                        original: w.original === undefined ? null : w.original,
                         box: { x: w.x, y: w.y, width: w.width, height: w.height }
                     };
                 })
