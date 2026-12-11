@@ -8,6 +8,7 @@
     const inputSend = document.getElementById('inputSend');
 
     let socket = null;
+    let warning = '';   // shown at the top of the output when some rows still have uncertain words
 
     runBtn.addEventListener('click', () => {
         const code = editorApi.getCode();
@@ -20,7 +21,9 @@
     });
 
     function startRun(code) {
-        output.textContent = '';
+        const rows = editorApi.getUnconfirmedRows();
+        warning = rows.length ? `Warning: row(s) ${rows.join(', ')} still have uncertain words.\n\n` : '';
+        output.textContent = warning;
         inputBox.value = '';
         inputBox.placeholder = 'Type input for the program and press Enter';
         inputRow.hidden = false;
@@ -70,13 +73,13 @@
             const lines = (m.diagnostics || [])
                 .filter(d => d.severity === 'Error')
                 .map(d => `Line ${d.startLine}: ${d.id}: ${d.message}`);
-            output.textContent = 'Compilation failed:\n' + (m.error ? m.error + '\n' : '') + lines.join('\n');
+            output.textContent = warning + 'Compilation failed:\n' + (m.error ? m.error + '\n' : '') + lines.join('\n');
             return;
         }
         if (m.truncated) append('\n[Output truncated]');
         if (m.error) append(`\n[${m.status}] ${m.error}`);
-        if (m.status === 'ok' && !output.textContent) {
-            output.textContent = '(program finished with no output)';
+        if (m.status === 'ok' && output.textContent === warning) {
+            output.textContent = warning + '(program finished with no output)';
         }
     }
 

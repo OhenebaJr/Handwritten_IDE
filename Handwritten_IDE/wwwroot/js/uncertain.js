@@ -6,6 +6,8 @@
 // Words the user already checked (chose a candidate or "keep as written") are not flagged again.
 //
 // Highlight kinds: 'roslyn' (only a Roslyn error), 'vocab' (only an unknown name), 'both'.
+// It is also the only place that asks Roslyn about the code. The answer goes to the editor, which shows
+// the problems only on confirmed rows (rows without highlighted words, or rows the user typed in).
 // Reads window.recognitionData (capture.js), sends the code to /api/validate, writes to window.editorApi.
 (function () {
     const indentSpaces = () => (typeof INDENT_SPACES !== 'undefined' ? INDENT_SPACES : 4);
@@ -22,7 +24,8 @@
         return null;
     }
 
-    function apply(diagnostics) {
+    // known: the diagnostics are Roslyn's answer for this code (false while the answer is still on its way)
+    function apply(diagnostics, known) {
         const data = window.recognitionData;
         const analysis = wordAnalysis.analyse(data, diagnostics, indentSpaces());
         const marks = [];
@@ -45,14 +48,15 @@
             });
         }
         editorApi.setMarks(marks);
+        if (known) editorApi.setDiagnostics(diagnostics);
     }
 
     function refresh() {
         const code = wordAnalysis.analyse(window.recognitionData, [], indentSpaces()).code;
-        if (!code) { cache = { code, list: [] }; editorApi.setMarks([]); return; }
-        if (code === cache.code) { apply(cache.list); return; }
+        if (!code) { cache = { code, list: [] }; editorApi.setMarks([]); editorApi.setDiagnostics([]); return; }
+        if (code === cache.code) { apply(cache.list, true); return; }
 
-        apply([]);                           // unknown names are known at once; Roslyn errors follow
+        apply([], false);                    // unknown names are known at once; Roslyn errors follow
         const id = ++requestId;
         fetch('/api/validate', {
             method: 'POST',
@@ -63,7 +67,7 @@
             .then(list => {
                 if (id !== requestId) return;   // the code changed while waiting
                 cache = { code, list };
-                apply(list);
+                apply(list, true);
             })
             .catch(err => console.error('Uncertain-word check failed:', err));
     }

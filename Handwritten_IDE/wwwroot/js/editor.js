@@ -1,11 +1,10 @@
-﻿// Monaco editor showing the recognized code (read-only for now).
+﻿// Monaco editor showing the recognized code and the user's typed corrections.
 // capture.js talks to it only through window.editorApi.
-// Every time the code changes it is sent to /api/validate and the
+// uncertain.js sends the code to /api/validate and passes the result here (setDiagnostics); the
 // returned Roslyn errors and warnings are shown as markers in the editor.
 (function () {
     let editor = null;
     let pendingText = '';
-    let validationId = 0;   // bumped on every change so late responses are ignored
     let marks = [];         // uncertain words to highlight: { row, index, kind, startColumn, endColumn, ... }
     let marksCollection = null;
     let programmatic = false;   // true while the app itself changes the text, so those changes are not treated as typing
@@ -19,7 +18,6 @@
             if (!editor) {
                 pendingText = lines.join('\n');
                 syncedLines = lines.slice();
-                validate(pendingText);
                 return;
             }
             const keep = new Set((opts && opts.keepLines) || []);
@@ -44,7 +42,8 @@
             }
             syncedLines = model.getLinesContent();
             pendingText = syncedLines.join('\n');
-            validate(pendingText);
+            // Old markers may point to outdated positions; uncertain.js sends the new problems shortly
+            monaco.editor.setModelMarkers(model, 'roslyn', []);
         },
         // What is in the editor now, including anything the user typed
         getCode() {
@@ -61,6 +60,15 @@
         setMarks(newMarks) {
             marks = newMarks;
             applyMarks();
+            renderDiagnostics();   // the set of unconfirmed rows may have changed
+        },
+        setDiagnostics(list) {
+            diagnostics = list;
+            renderDiagnostics();
+        },
+        // Rows (1-based) that still have highlighted uncertain words
+        getUnconfirmedRows() {
+            return [...new Set(marks.map(m => m.row + 1))].sort((a, b) => a - b);
         }
     };
 
@@ -120,32 +128,16 @@
         setTimeout(() => { const t = editor.getDomNode().querySelector('textarea'); if (t) t.blur(); }, 0);
     }
 
-    async function validate(code) {
-        const myId = ++validationId;
-        if (!editor) return;
+    // Roslyn problems of the current code, as passed on by uncertain.js. Problems on rows that still have
+    // uncertain words are hidden: they may be recognition errors and not mistakes in the program.
+    let diagnostics = [];
 
-        // Remove old markers straight away, they may point to outdated positions
-        monaco.editor.setModelMarkers(editor.getModel(), 'roslyn', []);
-        if (!code.trim()) {
-            showProblems([]);
-            return;
-        }
-
-        try {
-            const res = await fetch('/api/validate', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ code })
-            });
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const diagnostics = await res.json();
-
-            if (myId !== validationId) return;   // the code changed while waiting
-            showMarkers(diagnostics);
-            showProblems(diagnostics);
-        } catch (err) {
-            console.error('Validation failed:', err);
-        }
+    function renderDiagnostics() {
+        const unconfirmed = new Set(marks.map(m => m.row));
+        const shown = diagnostics.filter(d => !unconfirmed.has(d.startLine - 1));   // a problem belongs to its first line
+        const hidden = diagnostics.filter(d => unconfirmed.has(d.startLine - 1));
+        if (editor) showMarkers(shown);
+        showProblems(shown, hidden);
     }
 
     function showMarkers(diagnostics) {
@@ -176,12 +168,21 @@
         monaco.editor.setModelMarkers(model, 'roslyn', markers);
     }
 
-    function showProblems(diagnostics) {
+    function showProblems(diagnostics, hidden) {
         const list = document.getElementById('problems');
         const count = document.getElementById('problemCount');
         list.innerHTML = '';
 
+        if (hidden && hidden.length) {
+            const rows = [...new Set(hidden.map(d => d.startLine))].sort((a, b) => a - b);
+            const li = document.createElement('li');
+            li.className = 'hidden-note';
+            li.textContent = `${hidden.length} problem(s) hidden: row(s) ${rows.join(', ')} still have uncertain words`;
+            list.appendChild(li);
+        }
+
         if (diagnostics.length === 0) {
+            if (hidden && hidden.length) { count.textContent = ''; return; }
             const li = document.createElement('li');
             li.className = 'none';
             li.textContent = 'No problems';
@@ -223,6 +224,6 @@
         editor.onDidChangeModelContent(() => { if (!programmatic) handleUserEdit(); });
         applyMarks();
         editor.onMouseDown(handleMouseDown);
-        validate(pendingText);
+        renderDiagnostics();
     });
 })();
