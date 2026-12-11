@@ -37,6 +37,9 @@ let erasing = null;              // { id, changed } while the pen is down in era
 const dirtyRows = new Set();     // rows with strokes not yet recognized
 const recognizedRows = {};       // row index -> recognized text
 const recognizedWords = {};      // row index -> words from the recognizer: [{ candidates, x, y, width, height }]
+const rowOverride = {};          // row index -> text typed in the editor (without indentation); replaces the recognized text
+let dirtyRegions = [];           // boxes { row, x0, y0, x1, y1 } of strokes added or erased since the last recognition
+let inflightRegions = [];        // the same boxes for the recognition request that is running now
 const rowIndent = {};            // row index -> indent steps (missing = 0)
 let recognizeTimer = null;
 let recognizeInFlight = false;
@@ -186,17 +189,24 @@ function scheduleRecognition() {
     recognizeTimer = setTimeout(runRecognition, RECOGNIZE_DELAY_MS);
 }
 
-function renderRecognized() {
-    const withText = Object.keys(recognizedRows).map(Number).filter(r => recognizedRows[r]);
+// Text shown for a row: what was typed in the editor if anything, otherwise what was recognized
+function effectiveText(r) {
+    return (rowOverride[r] !== undefined ? rowOverride[r] : recognizedRows[r]) || '';
+}
+
+// opts.keepLines: rows (0-based) the editor must not rewrite because the user is typing in them
+function renderRecognized(opts) {
+    const keys = new Set([...Object.keys(recognizedRows), ...Object.keys(rowOverride)].map(Number));
+    const withText = [...keys].filter(r => effectiveText(r));
     const last = withText.length ? Math.max(...withText) : -1;
     const lines = [];
     for (let r = 0; r <= last; r++) {
-        const text = recognizedRows[r] || '';
+        const text = effectiveText(r);
         // The recognizer only returns the words; the row's indentation is added as spaces
         lines.push(text ? ' '.repeat((rowIndent[r] || 0) * INDENT_SPACES) + text : '');
     }
     const before = editorApi.getCode();
-    editorApi.setLines(lines);
+    editorApi.setLines(lines, opts);
     if (lines.join('\n') !== before && window.viewApi) viewApi.markCodeUpdated();
     if (window.debugApi) debugApi.refresh();
     if (window.uncertainApi) uncertainApi.refresh();
@@ -208,6 +218,8 @@ async function runRecognition() {
 
     const rowsToSend = [...dirtyRows];
     dirtyRows.clear();
+    inflightRegions = dirtyRegions;        // strokes changed since the last request
+    dirtyRegions = [];
     const myGeneration = generation;
     const myLayout = layoutVersion;
     recognizeInFlight = true;
@@ -228,16 +240,30 @@ async function runRecognition() {
 
         if (myGeneration !== generation) return;   // Clear was pressed meanwhile
         if (myLayout !== layoutVersion) {          // rows were inserted/deleted meanwhile: row numbers are outdated
+            dirtyRegions = inflightRegions.concat(dirtyRegions);   // they were shifted together with the rows
+            inflightRegions = [];
             markAllRowsDirty();
             return;
         }
-        for (const r of rowsToSend) { recognizedRows[r] = ''; delete recognizedWords[r]; }
+        const oldWords = {};
+        for (const r of rowsToSend) { oldWords[r] = recognizedWords[r]; recognizedRows[r] = ''; delete recognizedWords[r]; }
         for (const rr of results) { recognizedRows[rr.row] = rr.text; recognizedWords[rr.row] = rr.words; }
+        // Words the user already checked stay checked, unless strokes were added or erased on top of them
+        for (const r of rowsToSend) {
+            if (!recognizedWords[r]) continue;
+            carryOverCorrections(oldWords[r], recognizedWords[r], inflightRegions);
+            recognizedRows[r] = rowTextFromWords(r);
+        }
+        // New strokes on a row replace what was typed in the editor for that row
+        for (const rg of inflightRegions) delete rowOverride[rg.row];
+        inflightRegions = [];
         renderRecognized();
         recognizeStatusEl.textContent = '';
     } catch (err) {
         // Put the rows back so the next pause retries them
         if (myGeneration === generation) {
+            dirtyRegions = inflightRegions.concat(dirtyRegions);
+            inflightRegions = [];
             if (myLayout !== layoutVersion) markAllRowsDirty();
             else rowsToSend.forEach(r => dirtyRows.add(r));
             recognizeStatusEl.textContent = `(recognition failed: ${err.message})`;
@@ -273,6 +299,7 @@ function eraseAt(x, y) {
     for (let i = strokes.length - 1; i >= 0; i--) {
         if (strokeTouched(strokes[i], x, y)) {
             dirtyRows.add(strokes[i].row);
+            addDirtyRegion(strokes[i]);
             strokes.splice(i, 1);
             removed = true;
         }
@@ -395,6 +422,7 @@ function endPointer(e) {
     if (growWidthFor(maxX)) needResize = true;
     if (needResize) resizeCanvas();
     dirtyRows.add(current.row);
+    addDirtyRegion(current);
     scheduleRecognition();
     current = null;
     updateSummary();
@@ -450,6 +478,13 @@ function remapRows(fn) {
         delete recognizedWords[k];
     }
     Object.assign(recognizedWords, movedWords);
+    const movedOverride = {};
+    for (const k of Object.keys(rowOverride)) {
+        const nk = fn(Number(k));
+        if (nk !== null) movedOverride[nk] = rowOverride[k];
+        delete rowOverride[k];
+    }
+    Object.assign(rowOverride, movedOverride);
     const movedIndent = {};
     for (const k of Object.keys(rowIndent)) {
         const nk = fn(Number(k));
@@ -479,6 +514,9 @@ function rowsChanged() {
 // New empty row at index `at`. Rows from `at` downwards move one row down; their strokes
 // and recognized text move with them, so they do not need to be recognized again.
 function insertRow(at) {
+    for (const rg of allRegions()) {
+        if (rg.row >= at) { rg.row += 1; rg.y0 += LINE_HEIGHT; rg.y1 += LINE_HEIGHT; }
+    }
     for (const s of strokes) {
         if (s.row >= at) {
             s.row += 1;
@@ -492,6 +530,11 @@ function insertRow(at) {
 
 // Removes row r with its strokes. Rows below move one row up.
 function deleteRow(r) {
+    dirtyRegions = dirtyRegions.filter(rg => rg.row !== r);
+    inflightRegions = inflightRegions.filter(rg => rg.row !== r);
+    for (const rg of allRegions()) {
+        if (rg.row > r) { rg.row -= 1; rg.y0 -= LINE_HEIGHT; rg.y1 -= LINE_HEIGHT; }
+    }
     for (let i = strokes.length - 1; i >= 0; i--) {
         if (strokes[i].row === r) strokes.splice(i, 1);
     }
@@ -510,9 +553,18 @@ function deleteRow(r) {
 // Only this row is changed. The recognized words stay the same, so nothing is recognized again;
 // the spaces are added when the code is shown in the editor.
 function changeIndent(r, steps) {
+    if (shiftRowIndent(r, steps)) renderRecognized();
+}
+
+// The part of changeIndent that moves the row; the caller shows the result.
+function shiftRowIndent(r, steps) {
+    if (!steps) return false;
     const level = (rowIndent[r] || 0) + steps;
-    if (level < 0) return;
+    if (level < 0) return false;
     const dx = steps * INDENT_WIDTH;
+    for (const rg of allRegions()) {
+        if (rg.row === r) { rg.x0 += dx; rg.x1 += dx; }
+    }
     let maxX = 0;
     for (const s of strokes) {
         if (s.row !== r) continue;
@@ -525,8 +577,84 @@ function changeIndent(r, steps) {
     if (level === 0) delete rowIndent[r]; else rowIndent[r] = level;
     growWidthFor(maxX);
     resizeCanvas();
-    renderRecognized();
+    return true;
 }
+
+// ---- Keeping corrections when a row is recognized again ----
+function allRegions() { return dirtyRegions.concat(inflightRegions); }
+
+// Remembers where a stroke was added or erased
+function addDirtyRegion(stroke) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const p of stroke.points) {
+        if (p.x < x0) x0 = p.x;
+        if (p.y < y0) y0 = p.y;
+        if (p.x > x1) x1 = p.x;
+        if (p.y > y1) y1 = p.y;
+    }
+    const pad = 4;   // strokes right next to a word count as touching it
+    dirtyRegions.push({ row: stroke.row, x0: x0 - pad, y0: y0 - pad, x1: x1 + pad, y1: y1 + pad });
+}
+
+function boxIntersectsRegion(w, rg) {
+    return w.x < rg.x1 && w.x + w.width > rg.x0 && w.y < rg.y1 && w.y + w.height > rg.y0;
+}
+
+// Intersection over union of two word boxes
+function boxOverlap(a, b) {
+    const ix = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x));
+    const iy = Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+    const inter = ix * iy;
+    const union = a.width * a.height + b.width * b.height - inter;
+    return union > 0 ? inter / union : 0;
+}
+
+// A word the user chose from the list or kept as written stays that way if the new recognition has a
+// word at the same place, unless strokes were added or erased on top of it (then it was probably rewritten).
+function carryOverCorrections(oldWords, newWords, regions) {
+    const used = new Set();
+    for (const old of oldWords || []) {
+        if (!old.checked) continue;
+        if (regions.some(rg => boxIntersectsRegion(old, rg))) continue;
+        let best = -1, bestScore = 0;
+        newWords.forEach((nw, i) => {
+            if (used.has(i)) return;
+            const score = boxOverlap(old, nw);
+            if (score > bestScore) { bestScore = score; best = i; }
+        });
+        if (best < 0 || bestScore < 0.5) continue;
+        used.add(best);
+        const nw = newWords[best];
+        const text = old.candidates[0];
+        nw.candidates = [text, ...nw.candidates.filter(c => c !== text)];
+        nw.checked = true;
+        nw.method = old.method;
+        nw.original = old.original;
+    }
+}
+
+// ---- Typing in the editor ----
+// The editor tells us which lines the user changed (editor.js). Line n is row n - 1.
+// The typed text replaces the recognized text of the row and the row counts as confirmed.
+// Spaces at the start of the line become the row's indentation (4 spaces = 1 step) and move the handwriting too.
+const typedRows = new Set();
+let typedTimer = null;
+
+function typedEdit(row, lineText) {
+    const spaces = /^ */.exec(lineText)[0].length;
+    rowOverride[row] = lineText.slice(spaces);
+    shiftRowIndent(row, Math.floor(spaces / INDENT_SPACES) - (rowIndent[row] || 0));
+    typedRows.add(row);
+    clearTimeout(typedTimer);
+    // Wait for a short pause, so the code is not checked after every key press
+    typedTimer = setTimeout(() => {
+        const keep = [...typedRows];
+        typedRows.clear();
+        renderRecognized({ keepLines: keep });
+    }, 300);
+}
+
+editorApi.setEditHandler(edits => edits.forEach(e => typedEdit(e.row, e.text)));
 
 // Corrections made from the alternatives list (correction.js). A corrected or kept word is marked
 // "checked": it is no longer highlighted as uncertain. original keeps the recognizer's first reading.
@@ -560,7 +688,7 @@ window.correctionApi = {
 
 // Read access for debugwords.js. The objects are changed in place and never replaced,
 // so these references stay valid.
-window.recognitionData = { rows: recognizedRows, words: recognizedWords, indent: rowIndent };
+window.recognitionData = { rows: recognizedRows, words: recognizedWords, indent: rowIndent, override: rowOverride };
 
 window.rowApi = {
     insertRow,
@@ -586,6 +714,9 @@ document.getElementById('clearBtn').addEventListener('click', () => {
     dirtyRows.clear();
     for (const k of Object.keys(recognizedRows)) delete recognizedRows[k];
     for (const k of Object.keys(recognizedWords)) delete recognizedWords[k];
+    for (const k of Object.keys(rowOverride)) delete rowOverride[k];
+    dirtyRegions = [];
+    inflightRegions = [];
     for (const k of Object.keys(rowIndent)) delete rowIndent[k];
     renderRecognized();
     if (window.viewApi) viewApi.clearCodeMarker();

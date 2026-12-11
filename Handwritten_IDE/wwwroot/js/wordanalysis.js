@@ -68,13 +68,17 @@
     // ---- Code text and word positions (must match renderRecognized in capture.js) ----
     // data = { rows: {r: text}, words: {r: [{candidates, ...}]}, indent: {r: steps} }
     function buildCode(data, indentSpaces) {
-        const rowsWithText = Object.keys(data.rows).map(Number).filter(r => data.rows[r]);
+        // A row the user typed in the editor (data.override) uses that text and has no recognizer words
+        const typed = r => !!data.override && data.override[r] !== undefined;
+        const textOf = r => (typed(r) ? data.override[r] : data.rows[r]) || '';
+        const keys = new Set([...Object.keys(data.rows), ...Object.keys(data.override || {})].map(Number));
+        const rowsWithText = [...keys].filter(r => textOf(r));
         const last = rowsWithText.length ? Math.max(...rowsWithText) : -1;
         const lines = [];
         const ranges = {};                           // row -> [{ start, end }]  1-based columns, end exclusive
         for (let r = 0; r <= last; r++) {
-            const words = data.words[r] || [];
-            const text = data.rows[r] || '';
+            const words = typed(r) ? [] : (data.words[r] || []);
+            const text = textOf(r);
             const pad = text ? (data.indent[r] || 0) * indentSpaces : 0;
             lines.push(text ? ' '.repeat(pad) + text : '');
             let col = pad + 1;

@@ -8,15 +8,50 @@
     let validationId = 0;   // bumped on every change so late responses are ignored
     let marks = [];         // uncertain words to highlight: { row, index, kind, startColumn, endColumn, ... }
     let marksCollection = null;
+    let programmatic = false;   // true while the app itself changes the text, so those changes are not treated as typing
+    let syncedLines = [];       // the editor lines capture.js knows about
+    let editHandler = null;     // called with [{ row, text }] when the user typed in some lines
+    let hintTimer = null;
 
     window.editorApi = {
-        setLines(lines) {
-            pendingText = lines.join('\n');
-            if (editor) editor.setValue(pendingText);
+        // opts.keepLines: 0-based lines that must not be rewritten (the user is typing in them)
+        setLines(lines, opts) {
+            if (!editor) {
+                pendingText = lines.join('\n');
+                syncedLines = lines.slice();
+                validate(pendingText);
+                return;
+            }
+            const keep = new Set((opts && opts.keepLines) || []);
+            const model = editor.getModel();
+            const current = model.getLinesContent();
+            programmatic = true;
+            try {
+                if (current.length !== lines.length) {
+                    editor.setValue(lines.join('\n'));
+                } else {
+                    // Only the lines that differ are changed, so the cursor and the scroll position stay where they are
+                    const edits = [];
+                    for (let i = 0; i < lines.length; i++) {
+                        if (current[i] !== lines[i] && !keep.has(i)) {
+                            edits.push({ range: new monaco.Range(i + 1, 1, i + 1, current[i].length + 1), text: lines[i] });
+                        }
+                    }
+                    if (edits.length) model.applyEdits(edits);
+                }
+            } finally {
+                programmatic = false;
+            }
+            syncedLines = model.getLinesContent();
+            pendingText = syncedLines.join('\n');
             validate(pendingText);
         },
+        // What is in the editor now, including anything the user typed
         getCode() {
-            return pendingText;
+            return editor ? editor.getValue() : pendingText;
+        },
+        setEditHandler(fn) {
+            editHandler = fn;
         },
         layout() {
             if (editor) editor.layout();   // needed after the editor was hidden
@@ -38,6 +73,36 @@
         }));
         if (!marksCollection) marksCollection = editor.createDecorationsCollection();
         marksCollection.set(decorations);   // ranges come back in the same order as marks
+    }
+
+    function showHint(text) {
+        const el = document.getElementById('recognizeStatus');
+        if (!el) return;
+        el.textContent = `(${text})`;
+        clearTimeout(hintTimer);
+        hintTimer = setTimeout(() => { if (el.textContent === `(${text})`) el.textContent = ''; }, 3500);
+    }
+
+    // The user typed in the editor. One editor line is one handwriting row, so line breaks are not allowed:
+    // such a change is undone. Changed lines are passed on to capture.js.
+    function handleUserEdit() {
+        const model = editor.getModel();
+        if (model.getLinesContent().length !== syncedLines.length) {
+            programmatic = true;
+            try { editor.trigger('guard', 'undo', null); } finally { programmatic = false; }
+            showHint('Line breaks are not allowed here. Use the row menu to add or remove rows.');
+            if (model.getLinesContent().length !== syncedLines.length) {   // the undo did not restore it: put the old text back
+                programmatic = true;
+                try { editor.setValue(syncedLines.join('\n')); } finally { programmatic = false; }
+            }
+        }
+        const after = model.getLinesContent();
+        const changed = [];
+        for (let i = 0; i < after.length; i++) {
+            if (after[i] !== syncedLines[i]) changed.push({ row: i, text: after[i] });
+        }
+        syncedLines = after;
+        if (changed.length && editHandler) editHandler(changed);
     }
 
     // Tapping a highlighted word opens the alternatives list (correction.js)
@@ -149,8 +214,13 @@
             automaticLayout: true,
             minimap: { enabled: false },
             scrollBeyondLastLine: false,
-            fontSize: 14
+            fontSize: 14,
+            tabSize: 4,                 // equals INDENT_SPACES in capture.js
+            insertSpaces: true,
+            detectIndentation: false
         });
+        syncedLines = editor.getModel().getLinesContent();
+        editor.onDidChangeModelContent(() => { if (!programmatic) handleUserEdit(); });
         applyMarks();
         editor.onMouseDown(handleMouseDown);
         validate(pendingText);

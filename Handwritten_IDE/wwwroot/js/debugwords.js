@@ -119,6 +119,7 @@
                 row: r + 1,
                 indentSteps: data.indent[r] || 0,
                 text: data.rows[r] || '',
+                typedText: data.override && data.override[r] !== undefined ? data.override[r] : null,
                 words: (data.words[r] || []).map((w, i) => {
                     const info = (a.rows[r] || [])[i] || { roslyn: [], unknownNames: [] };
                     return {
