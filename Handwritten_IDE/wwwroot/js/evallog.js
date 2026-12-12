@@ -8,20 +8,29 @@
 //
 // How the measures are defined:
 //   time to correct (chosen candidate or kept as written): from tapping the highlighted word to the choice
-//   time to correct (typed): from tapping the highlighted word on that row (if one was tapped and not yet
-//       corrected), otherwise from the first key press, to the last key press. Typing is "done" after
-//       TYPING_PAUSE_MS without typing or when the editor loses focus (keyboard put away).
-//   accuracy of a row: the last text the recognizer gave for the row before the first correction on it,
-//       compared with the text of the row when the log is generated (edit distance).
+//   time to correct (typed): from tapping the highlighted word on that row (also while its list is still
+//       open) to the last key press. Typed fixes without such a tap have no time to correct (null), because
+//       there is nothing to measure from; their typing duration is still logged and they still count.
+//       Typing is "done" after TYPING_PAUSE_MS without typing or when the editor loses focus. Typing on the
+//       same row counts as ONE typed correction as long as the next typing starts within EPISODE_GAP_MS of
+//       the previous one (the single pauses are kept as 'typing-session' events).
+//   rewrite: erasing strokes on a row that was already recognized counts as one correction of the type
+//       'rewritten'. Erases (and the strokes written after them) on the same row within EPISODE_GAP_MS belong
+//       to the same rewrite.
+//   accuracy of a row: the last text the recognizer gave for the row before the first correction on it
+//       (a tap choice, typing, or a rewrite), compared with the text of the row when the log is generated
+//       (edit distance).
 (function () {
     const TYPING_PAUSE_MS = 3000;
+    const EPISODE_GAP_MS = 10000;
 
-    let test, events, rowState, typing, lastTap, currentTap, typingTimer;
+    let test, events, rowState, typing, episodes, rewrites, lastTap, currentTap, typingTimer;
 
     const now = () => Math.round(performance.now() - test.startMs);
 
-    function add(type, data) {
-        const e = Object.assign({ t: now(), at: new Date().toISOString(), type }, data);
+    // atMs: the time the event belongs to, when it is written later than it happened
+    function add(type, data, atMs) {
+        const e = Object.assign({ t: atMs === undefined ? now() : atMs, at: new Date().toISOString(), type }, data);
         events.push(e);
         return e;
     }
@@ -29,7 +38,7 @@
     function stateOf(row) {
         let s = rowState.get(row);
         if (!s) {
-            s = { raw: null, recognitions: 0, firstCorrectionMs: null, corrections: { candidate: 0, kept: 0, typed: 0 } };
+            s = { raw: null, recognitions: 0, firstCorrectionMs: null, corrections: { candidate: 0, kept: 0, typed: 0, rewritten: 0 } };
             rowState.set(row, s);
         }
         return s;
@@ -41,13 +50,60 @@
         events = [];
         rowState = new Map();    // row (0-based) -> recognition and correction state
         typing = new Map();      // row -> typing session in progress
+        episodes = new Map();    // row -> typed correction in progress (one or more typing sessions)
+        rewrites = new Map();    // row -> rewrite (erase and write again) in progress
         lastTap = new Map();     // row -> last tapped word that was not corrected
         currentTap = null;       // the word whose alternatives list is open
         add('test-start', { reason });
     }
 
     // ---- Events from the rest of the app ----
-    function event(type, data) { add(type, data || {}); }
+    function event(type, data) {
+        data = data || {};
+        if (type === 'erase') noteErase(data.row - 1);
+        else if (type === 'stroke') noteStroke(data.row - 1);
+        add(type, data);
+    }
+
+    // The raw text of a row stays fixed from its first correction on
+    function freezeBaseline(row, ms) {
+        const s = stateOf(row);
+        if (s.firstCorrectionMs === null) s.firstCorrectionMs = ms;
+    }
+
+    function noteErase(row) {
+        const t = now();
+        let rw = rewrites.get(row);
+        if (rw && t - rw.lastMs > EPISODE_GAP_MS) { finishRewrite(row, rw); rw = null; }
+        if (!rw) {
+            const afterRecognition = stateOf(row).recognitions > 0;   // only a bad reading can be rewritten
+            rw = { firstMs: t, lastMs: t, doneMs: null, erases: 0, strokesAfter: 0, afterRecognition };
+            rewrites.set(row, rw);
+            if (afterRecognition) freezeBaseline(row, t);
+        }
+        rw.erases++;
+        rw.lastMs = t;
+        rw.doneMs = null;       // set again by the first stroke after the last erase
+    }
+
+    function noteStroke(row) {
+        const rw = rewrites.get(row);
+        const t = now();
+        if (!rw || t - rw.lastMs > EPISODE_GAP_MS) return;
+        rw.strokesAfter++;
+        rw.lastMs = t;
+        if (rw.doneMs === null) rw.doneMs = t;
+    }
+
+    function finishRewrite(row, rw) {
+        add('rewrite', {
+            row: row + 1, erases: rw.erases, strokesAfter: rw.strokesAfter,
+            afterRecognition: rw.afterRecognition, counted: rw.afterRecognition,
+            firstEraseMs: rw.firstMs, durationMs: (rw.doneMs !== null ? rw.doneMs : rw.lastMs) - rw.firstMs
+        }, rw.firstMs);
+        if (rw.afterRecognition) stateOf(row).corrections.rewritten++;
+        rewrites.delete(row);
+    }
 
     // A recognition request finished. results are the rows as the recognizer returned them.
     function recognition(rowsSent, durationMs, results, strokeCounts) {
@@ -110,14 +166,23 @@
         currentTap = null;
     }
 
+    // The tap that belongs to a fix on this row: the list that is open now, or the last one that was closed
+    // without a correction (the user may start typing while the list is still open)
+    function tapMsFor(row) {
+        if (currentTap && currentTap.row === row) return currentTap.ms;
+        const tap = lastTap.get(row);
+        return tap ? tap.ms : null;
+    }
+
     // The user typed in the editor line of a row (text without indentation)
     function typedChange(row, before, after) {
         const t = now();
         let s = typing.get(row);
         if (!s) {
-            const tap = lastTap.get(row);
+            const ep = episodes.get(row);
+            if (ep && t - ep.lastMs > EPISODE_GAP_MS) finishEpisode(row);   // that fix is complete
             s = {
-                before, firstMs: t, tapMs: tap ? tap.ms : null,
+                before, firstMs: t, tapMs: tapMsFor(row),
                 hadFlaggedWords: !!window.editorApi && editorApi.getUnconfirmedRows().includes(row + 1)
             };
             typing.set(row, s);
@@ -128,31 +193,59 @@
         typingTimer = setTimeout(() => closeTyping('pause'), TYPING_PAUSE_MS);
     }
 
+    // Typing stopped: every open typing session is logged and added to the typed correction of its row
     function closeTyping(endedBy) {
         clearTimeout(typingTimer);
         for (const [row, s] of typing) {
             const changed = s.before !== s.after;
-            add('typed-correction', {
+            add('typing-session', {
                 row: row + 1, before: s.before, after: s.after, changed, endedBy,
-                hadFlaggedWords: s.hadFlaggedWords,
-                firstKeyMs: s.firstMs, lastKeyMs: s.lastMs,
-                typingMs: s.lastMs - s.firstMs,
-                tapMs: s.tapMs,
-                timeToCorrectMs: s.lastMs - (s.tapMs !== null ? s.tapMs : s.firstMs)
-            });
-            if (changed) {
-                const st = stateOf(row);
-                st.corrections.typed++;
-                if (st.firstCorrectionMs === null) st.firstCorrectionMs = s.lastMs;
-                lastTap.delete(row);
+                firstKeyMs: s.firstMs, lastKeyMs: s.lastMs, typingMs: s.lastMs - s.firstMs
+            }, s.lastMs);
+            let ep = episodes.get(row);
+            if (!ep) {
+                ep = { before: s.before, firstMs: s.firstMs, tapMs: s.tapMs, hadFlaggedWords: s.hadFlaggedWords, sessions: 0 };
+                episodes.set(row, ep);
             }
+            ep.after = s.after;
+            ep.lastMs = s.lastMs;
+            ep.sessions++;
+            ep.endedBy = endedBy;
+            if (changed) freezeBaseline(row, s.lastMs);
         }
         typing.clear();
     }
 
+    // A typed correction is complete: log it once
+    function finishEpisode(row) {
+        const ep = episodes.get(row);
+        if (!ep) return;
+        const changed = ep.before !== ep.after;
+        add('typed-correction', {
+            row: row + 1, before: ep.before, after: ep.after, changed, sessions: ep.sessions, endedBy: ep.endedBy,
+            hadFlaggedWords: ep.hadFlaggedWords,
+            firstKeyMs: ep.firstMs, lastKeyMs: ep.lastMs,
+            typingMs: ep.lastMs - ep.firstMs,
+            tapMs: ep.tapMs,
+            timeToCorrectMs: ep.tapMs !== null ? ep.lastMs - ep.tapMs : null
+        }, ep.lastMs);
+        if (changed) {
+            stateOf(row).corrections.typed++;
+            lastTap.delete(row);
+        }
+        episodes.delete(row);
+    }
+
+    // Closes everything that is still in progress (before the log is written)
+    function finishAll() {
+        closeTyping('generate');
+        for (const row of [...episodes.keys()]) finishEpisode(row);
+        for (const [row, rw] of [...rewrites]) finishRewrite(row, rw);
+    }
+
     // Rows were inserted or deleted: fn(oldRow) gives the new row number, or null if the row is gone
     function remapRows(fn) {
-        for (const map of [rowState, typing, lastTap]) {
+        for (const map of [rowState, typing, episodes, rewrites, lastTap]) {
             const moved = new Map();
             for (const [r, v] of map) {
                 const nr = fn(r);
@@ -206,7 +299,7 @@
                 rawText: raw,
                 finalText,
                 corrected: raw !== finalText,
-                correctionCounts: s ? Object.assign({}, s.corrections) : { candidate: 0, kept: 0, typed: 0 },
+                correctionCounts: s ? Object.assign({}, s.corrections) : { candidate: 0, kept: 0, typed: 0, rewritten: 0 },
                 recognitions: s ? s.recognitions : 0,
                 charDistance,
                 charAccuracy: accuracy(charDistance, Math.max(raw.length, finalText.length)),
@@ -220,7 +313,9 @@
     function summarize(rows) {
         const corrections = events.filter(e => e.type === 'correction');
         const typed = events.filter(e => e.type === 'typed-correction' && e.changed);
+        const rewritten = events.filter(e => e.type === 'rewrite' && e.counted);
         const times = [...corrections, ...typed].map(e => e.timeToCorrectMs).filter(v => v !== null);
+        const rewriteTimes = rewritten.map(e => e.durationMs);
         const count = m => corrections.filter(e => e.method === m).length;
         const sum = (list, f) => list.reduce((a, x) => a + f(x), 0);
         const charLen = sum(rows, r => Math.max(r.rawText.length, r.finalText.length));
@@ -233,10 +328,17 @@
             wordAccuracyOverall: accuracy(sum(rows, r => r.wordDistance), wordLen),
             charAccuracyMeanOfRows: rows.length ? sum(rows, r => r.charAccuracy) / rows.length : null,
             corrections: {
-                total: corrections.length + typed.length,
+                total: corrections.length + typed.length + rewritten.length,
                 candidateChosen: count('candidate'),
                 keptAsWritten: count('kept'),
-                typed: typed.length
+                typed: typed.length,
+                rewritten: rewritten.length
+            },
+            typedWithoutTime: typed.filter(e => e.timeToCorrectMs === null).length,   // typed fixes without a tap before them
+            rewriteDurationMs: {
+                measured: rewriteTimes.length,
+                mean: rewriteTimes.length ? Math.round(sum(rewriteTimes, x => x) / rewriteTimes.length) : null,
+                median: median(rewriteTimes)
             },
             timeToCorrectMs: {
                 measured: times.length,
@@ -280,6 +382,7 @@
     }
 
     async function buildLog() {
+        finishAll();
         const nameEl = document.getElementById('testName');
         const rows = rowSummaries();
         return {
@@ -293,12 +396,12 @@
             environment: await environment(),
             summary: summarize(rows),
             rows,
-            events
+            events: events.slice().sort((a, b) => a.t - b.t)   // some events are written after they happened
         };
     }
 
     async function generate() {
-        closeTyping('generate');
+        finishAll();
         add('generate', {});
         const status = document.getElementById('logStatus');
         const btn = document.getElementById('logBtn');
