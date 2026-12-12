@@ -224,6 +224,7 @@ async function runRecognition() {
     const myLayout = layoutVersion;
     recognizeInFlight = true;
     recognizeStatusEl.textContent = '(recognizing...)';
+    const requestStarted = performance.now();
 
     try {
         const payload = { strokes: strokes.filter(s => rowsToSend.includes(s.row)) };
@@ -245,6 +246,9 @@ async function runRecognition() {
             markAllRowsDirty();
             return;
         }
+        const strokeCounts = {};
+        for (const r of rowsToSend) strokeCounts[r + 1] = payload.strokes.filter(s => s.row === r).length;
+        evalLog.recognition(rowsToSend, Math.round(performance.now() - requestStarted), results, strokeCounts);
         const oldWords = {};
         for (const r of rowsToSend) { oldWords[r] = recognizedWords[r]; recognizedRows[r] = ''; delete recognizedWords[r]; }
         for (const rr of results) { recognizedRows[rr.row] = rr.text; recognizedWords[rr.row] = rr.words; }
@@ -262,6 +266,7 @@ async function runRecognition() {
     } catch (err) {
         // Put the rows back so the next pause retries them
         if (myGeneration === generation) {
+            evalLog.event('recognition-failed', { rows: rowsToSend.map(r => r + 1), error: err.message });
             dirtyRegions = inflightRegions.concat(dirtyRegions);
             inflightRegions = [];
             if (myLayout !== layoutVersion) markAllRowsDirty();
@@ -300,6 +305,7 @@ function eraseAt(x, y) {
         if (strokeTouched(strokes[i], x, y)) {
             dirtyRows.add(strokes[i].row);
             addDirtyRegion(strokes[i]);
+            evalLog.event('erase', { row: strokes[i].row + 1 });
             strokes.splice(i, 1);
             removed = true;
         }
@@ -408,6 +414,11 @@ function endPointer(e) {
     if (!current) return;
     current.row = majorityRow(current.points);
     strokes.push(current);
+    evalLog.event('stroke', {
+        row: current.row + 1,
+        points: current.points.length,
+        durationMs: Math.round(current.points[current.points.length - 1].t - current.points[0].t)
+    });
     lastEl.textContent = JSON.stringify(current, null, 1);
 
     // Grow the writing area so there are always empty rows below the last used one
@@ -437,7 +448,7 @@ canvas.addEventListener('pointercancel', endPointer);
 
 document.addEventListener('selectstart', e => {
     const el = e.target.nodeType === 1 ? e.target : e.target.parentElement;
-    if (!el || !el.closest('pre, #editor')) e.preventDefault();
+    if (!el || !el.closest('pre, #editor, input')) e.preventDefault();
 });
 
 // Block iOS zoom gestures on the writing area
@@ -478,6 +489,7 @@ function remapRows(fn) {
         delete recognizedWords[k];
     }
     Object.assign(recognizedWords, movedWords);
+    evalLog.remapRows(fn);
     const movedOverride = {};
     for (const k of Object.keys(rowOverride)) {
         const nk = fn(Number(k));
@@ -514,6 +526,7 @@ function rowsChanged() {
 // New empty row at index `at`. Rows from `at` downwards move one row down; their strokes
 // and recognized text move with them, so they do not need to be recognized again.
 function insertRow(at) {
+    evalLog.event('row-op', { op: 'insert', row: at + 1 });
     for (const rg of allRegions()) {
         if (rg.row >= at) { rg.row += 1; rg.y0 += LINE_HEIGHT; rg.y1 += LINE_HEIGHT; }
     }
@@ -530,6 +543,7 @@ function insertRow(at) {
 
 // Removes row r with its strokes. Rows below move one row up.
 function deleteRow(r) {
+    evalLog.event('row-op', { op: 'delete', row: r + 1 });
     dirtyRegions = dirtyRegions.filter(rg => rg.row !== r);
     inflightRegions = inflightRegions.filter(rg => rg.row !== r);
     for (const rg of allRegions()) {
@@ -562,6 +576,7 @@ function shiftRowIndent(r, steps) {
     const level = (rowIndent[r] || 0) + steps;
     if (level < 0) return false;
     const dx = steps * INDENT_WIDTH;
+    evalLog.event('row-op', { op: 'indent', row: r + 1, steps, level });
     for (const rg of allRegions()) {
         if (rg.row === r) { rg.x0 += dx; rg.x1 += dx; }
     }
@@ -642,6 +657,7 @@ let typedTimer = null;
 
 function typedEdit(row, lineText) {
     const spaces = /^ */.exec(lineText)[0].length;
+    evalLog.typedChange(row, effectiveText(row), lineText.slice(spaces));
     rowOverride[row] = lineText.slice(spaces);
     shiftRowIndent(row, Math.floor(spaces / INDENT_SPACES) - (rowIndent[row] || 0));
     typedRows.add(row);
@@ -668,10 +684,12 @@ window.correctionApi = {
         const w = (recognizedWords[row] || [])[index];
         if (!w || !w.candidates[k]) return;
         if (w.original === undefined) w.original = w.candidates[0];
+        const previous = w.candidates[0];
         const [chosen] = w.candidates.splice(k, 1);
         w.candidates.unshift(chosen);
         w.checked = true;
         w.method = 'candidate';
+        evalLog.correction({ row, index, method: 'candidate', original: previous, result: chosen, candidateRank: k });
         recognizedRows[row] = rowTextFromWords(row);
         renderRecognized();
     },
@@ -682,13 +700,21 @@ window.correctionApi = {
         if (w.original === undefined) w.original = w.candidates[0];
         w.checked = true;
         w.method = 'kept';
+        evalLog.correction({ row, index, method: 'kept', original: w.candidates[0], result: w.candidates[0] });
         renderRecognized();
     }
 };
 
 // Read access for debugwords.js. The objects are changed in place and never replaced,
 // so these references stay valid.
-window.recognitionData = { rows: recognizedRows, words: recognizedWords, indent: rowIndent, override: rowOverride };
+window.recognitionData = {
+    rows: recognizedRows, words: recognizedWords, indent: rowIndent, override: rowOverride,
+    strokesPerRow() {
+        const counts = {};
+        for (const s of strokes) counts[s.row] = (counts[s.row] || 0) + 1;
+        return counts;
+    }
+};
 
 window.rowApi = {
     insertRow,
@@ -715,6 +741,7 @@ document.getElementById('clearBtn').addEventListener('click', () => {
     for (const k of Object.keys(recognizedRows)) delete recognizedRows[k];
     for (const k of Object.keys(recognizedWords)) delete recognizedWords[k];
     for (const k of Object.keys(rowOverride)) delete rowOverride[k];
+    evalLog.reset('clear');
     dirtyRegions = [];
     inflightRegions = [];
     for (const k of Object.keys(rowIndent)) delete rowIndent[k];

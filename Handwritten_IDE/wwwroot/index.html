@@ -15,6 +15,9 @@
         <button id="clearBtn">Clear</button>
         <button id="exportBtn">Export JSON</button>
         <button id="debugBtn" aria-pressed="false">Debug words: off</button>
+        <input id="testName" type="text" placeholder="Test name" maxlength="60" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button id="logBtn">Generate log file</button>
+        <span id="logStatus"></span>
         <span id="status">Strokes: 0 | Rows: 0</span>
         <span id="recognizeStatus"></span>
     </div>
@@ -76,6 +79,7 @@
     <script src="js/wordanalysis.js"></script>
     <script src="js/uncertain.js"></script>
     <script src="js/correction.js"></script>
+    <script src="js/evallog.js"></script>
     <script src="js/debugwords.js"></script>
     <script src="js/capture.js"></script>
 </body>

@@ -222,6 +222,7 @@
         });
         syncedLines = editor.getModel().getLinesContent();
         editor.onDidChangeModelContent(() => { if (!programmatic) handleUserEdit(); });
+        editor.onDidBlurEditorText(() => { if (window.evalLog) evalLog.typingBlur(); });   // keyboard put away
         applyMarks();
         editor.onMouseDown(handleMouseDown);
         renderDiagnostics();

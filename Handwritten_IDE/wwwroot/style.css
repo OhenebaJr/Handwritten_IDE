@@ -353,3 +353,38 @@ pre {
     border-left: 4px solid #7950f2;
     font-style: italic;
 }
+
+/* Test log */
+#testName {
+    font-size: 16px;
+    width: 150px;
+    padding: 4px 8px;
+    border: 1px solid #999;
+    border-radius: 6px;
+    -webkit-user-select: text;
+    user-select: text;
+}
+
+#logStatus {
+    font-size: 13px;
+    color: #555;
+}
+
+/* Recognition status ("recognizing..."): shown as a small badge in the corner instead of inside the toolbar,
+   so it appearing and disappearing never changes the layout and moves the writing area */
+#recognizeStatus {
+    position: fixed;
+    top: 6px;
+    right: 10px;
+    z-index: 20;
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, .92);
+    font-size: 13px;
+    color: #555;
+    pointer-events: none;
+}
+
+    #recognizeStatus:empty {
+        display: none;
+    }

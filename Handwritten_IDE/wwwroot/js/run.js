@@ -24,6 +24,7 @@
         const rows = editorApi.getUnconfirmedRows();
         warning = rows.length ? `Warning: row(s) ${rows.join(', ')} still have uncertain words.\n\n` : '';
         output.textContent = warning;
+        evalLog.event('run', { unconfirmedRows: rows, code });
         inputBox.value = '';
         inputBox.placeholder = 'Type input for the program and press Enter';
         inputRow.hidden = false;
@@ -69,6 +70,10 @@
     }
 
     function showResult(m) {
+        evalLog.event('run-finished', {
+            status: m.status, error: m.error || null, truncated: !!m.truncated,
+            diagnostics: (m.diagnostics || []).map(d => ({ severity: d.severity, id: d.id, line: d.startLine }))
+        });
         if (m.status === 'compile-error') {
             const lines = (m.diagnostics || [])
                 .filter(d => d.severity === 'Error')

@@ -6,6 +6,7 @@
 
     function close() {
         if (popup) { popup.remove(); popup = null; }
+        evalLog.tapClosed();   // does nothing when a choice was made
     }
 
     function button(label, onTap, className) {
@@ -46,6 +47,7 @@
         popup.appendChild(button('Cancel', () => { }, 'corr-cancel'));
 
         document.body.appendChild(popup);
+        evalLog.tapOpened(mark);
 
         // Place it under the word, or above it when there is no room, and keep it on screen
         const w = popup.offsetWidth, h = popup.offsetHeight;

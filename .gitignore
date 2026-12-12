@@ -361,3 +361,5 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+# Test logs written by the application (evaluation data)
+Handwritten_IDE/logs/
