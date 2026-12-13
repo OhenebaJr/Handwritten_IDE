@@ -30,11 +30,15 @@
         </div>
     </header>
 
-    <div class="toolbar">
-        <button id="viewBtn"><span id="viewLabel">Show code</span><span id="codeDot" class="dot" hidden></span></button>
+    <div class="toolbar tools">
+        <div class="segmented" role="group" aria-label="View">
+            <button id="writeBtn" class="active" aria-pressed="true">Write</button>
+            <button id="codeBtn" aria-pressed="false">Code<span id="codeDot" class="dot" hidden></span></button>
+        </div>
+        <span id="projectStatus"></span>
+        <span class="spacer"></span>
         <button id="eraserBtn" aria-pressed="false">Eraser: off</button>
         <button id="clearBtn">Clear</button>
-        <span id="projectStatus"></span>
         <span id="recognizeStatus"></span>
     </div>
 
@@ -46,7 +50,6 @@
     </div>
 
     <div id="codeView" hidden>
-        <h3>Recognized code</h3>
         <div id="editor"></div>
     </div>
 

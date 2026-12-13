@@ -36,7 +36,7 @@ body {
     }
 
 .writing-area {
-    height: 65vh;
+    height: var(--view-height);
     overflow: auto; /* scrolls both ways; the sheet grows to the right as the line gets longer */
     border: 1px solid #888;
     background: #fff;
@@ -100,7 +100,7 @@ pre {
 }
 
 #editor {
-    height: 220px;
+    height: var(--view-height); /* same as the writing area, so the page does not jump */
     border: 1px solid #888;
     -webkit-user-select: text;
     user-select: text;
@@ -476,3 +476,37 @@ pre {
     top: auto;
     bottom: 8px;
 }
+
+:root {
+    --view-height: 65vh;
+}
+
+/* Tools row: view switch on the left, pen tools on the right */
+.tools {
+    gap: .6rem;
+}
+
+.segmented {
+    display: flex;
+}
+
+    .segmented button {
+        min-width: 80px;
+        border: 1px solid #7f8da0;
+        background: #fff;
+        color: #000;
+    }
+
+        .segmented button:first-child {
+            border-radius: 8px 0 0 8px;
+        }
+
+        .segmented button:last-child {
+            border-left: 0;
+            border-radius: 0 8px 8px 0;
+        }
+
+        .segmented button.active {
+            background: #1a73e8;
+            color: #fff;
+        }

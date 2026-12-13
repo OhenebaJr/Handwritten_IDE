@@ -5,8 +5,8 @@
 (function () {
     const area = document.getElementById('area');
     const codeView = document.getElementById('codeView');
-    const btn = document.getElementById('viewBtn');
-    const label = document.getElementById('viewLabel');
+    const writeBtn = document.getElementById('writeBtn');
+    const codeBtn = document.getElementById('codeBtn');
     const dot = document.getElementById('codeDot');
 
     let view = 'write';             // 'write' or 'code'
@@ -20,7 +20,10 @@
         const code = view === 'code';
         area.hidden = code;
         codeView.hidden = !code;
-        label.textContent = code ? 'Show writing' : 'Show code';
+        writeBtn.classList.toggle('active', !code);
+        codeBtn.classList.toggle('active', code);
+        writeBtn.setAttribute('aria-pressed', String(!code));
+        codeBtn.setAttribute('aria-pressed', String(code));
 
         if (code) {
             dot.hidden = true;
@@ -32,7 +35,8 @@
         }
     }
 
-    btn.addEventListener('click', () => show(view === 'write' ? 'code' : 'write'));
+    writeBtn.addEventListener('click', () => show('write'));
+    codeBtn.addEventListener('click', () => show('code'));
 
     window.viewApi = {
         // Called when the recognized code changed. Shows the marker only if the code is not visible.
