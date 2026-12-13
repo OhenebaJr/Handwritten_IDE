@@ -1,7 +1,7 @@
 // ---- Tunable constants (to be set during testing on the iPad) ----
 const LINE_HEIGHT = 35;          // px per ruled row
 const TOP_MARGIN = 10;           // px above the first row
-const INITIAL_ROWS = 10;
+const INITIAL_ROWS = 20;
 const MIN_EMPTY_ROWS = 10;       // keep at least this many empty rows below the last used row
 const ALLOWED_TYPES = ['pen'];   // stylus only for drawing
 const ALLOW_FINGER_SCROLL = true;
@@ -152,7 +152,7 @@ function setInkStyle() {
     ctx.lineWidth = 2;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    ctx.strokeStyle = '#000';
+    ctx.strokeStyle = '#1b2333';
 }
 
 function redraw() {
@@ -753,7 +753,7 @@ function getProjectState() {
 
 // Replaces the whole workspace with a saved state (already checked by storage.js)
 function setProjectState(state) {
-    document.getElementById('clearBtn').click();    // empties everything and starts a new test log
+    clearAll();                                         // empties everything and starts a new test log
 
     const saved = state.layout;
     const indent = state.indent || {};
@@ -807,7 +807,8 @@ window.projectApi = {
     hasWork: () => strokes.length > 0 || Object.keys(rowOverride).length > 0
 };
 
-document.getElementById('clearBtn').addEventListener('click', () => {
+function clearAll() {
+    for (const k of Object.keys(rowIndent)) delete rowIndent[k]; // before resizeCanvas, which draws the indent lines
     strokes.length = 0;
     current = null;
     erasing = null;
@@ -826,12 +827,20 @@ document.getElementById('clearBtn').addEventListener('click', () => {
     evalLog.reset('clear');
     dirtyRegions = [];
     inflightRegions = [];
-    for (const k of Object.keys(rowIndent)) delete rowIndent[k];
     renderRecognized();
     if (window.viewApi) viewApi.clearCodeMarker();
     recognizeStatusEl.textContent = '';
     updateSummary();
+}
+
+// The Clear button asks first when there is something to lose
+const clearDialog = document.getElementById('clearDialog');
+document.getElementById('clearBtn').addEventListener('click', () => {
+    if (!window.projectApi.hasWork() && Object.keys(rowIndent).length === 0) { clearAll(); return; }
+    clearDialog.returnValue = '';
+    clearDialog.showModal();
 });
+clearDialog.addEventListener('close', () => { if (clearDialog.returnValue === 'clear') clearAll(); });
 
 document.getElementById('exportBtn').addEventListener('click', () => {
     const data = { lineHeight: LINE_HEIGHT, topMargin: TOP_MARGIN, rows, strokes };

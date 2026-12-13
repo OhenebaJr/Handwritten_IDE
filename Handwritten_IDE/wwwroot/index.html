@@ -42,6 +42,17 @@
         <span id="recognizeStatus"></span>
     </div>
 
+    <dialog id="clearDialog" class="dialog">
+        <form method="dialog">
+            <h2>Clear everything?</h2>
+            <p>Your handwriting, indentation and code will be removed, and a new test log will start. This cannot be undone.</p>
+            <div class="dialog-buttons">
+                <button value="cancel" autofocus>Cancel</button>
+                <button value="clear" class="danger">Clear</button>
+            </div>
+        </form>
+    </dialog>
+
     <div id="area" class="writing-area">
         <div id="sheet" class="sheet">
             <div id="gutter" class="gutter"></div>

@@ -19,6 +19,7 @@
 
         const code = view === 'code';
         area.hidden = code;
+        document.getElementById('eraserBtn').disabled = code; // nothing to erase in the code view
         codeView.hidden = !code;
         writeBtn.classList.toggle('active', !code);
         codeBtn.classList.toggle('active', code);
