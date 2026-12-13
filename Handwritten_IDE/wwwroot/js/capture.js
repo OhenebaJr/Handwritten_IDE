@@ -2,7 +2,7 @@
 const LINE_HEIGHT = 35;          // px per ruled row
 const TOP_MARGIN = 10;           // px above the first row
 const INITIAL_ROWS = 10;
-const MIN_EMPTY_ROWS = 3;        // keep at least this many empty rows below the last used row
+const MIN_EMPTY_ROWS = 10;       // keep at least this many empty rows below the last used row
 const ALLOWED_TYPES = ['pen'];   // stylus only for drawing
 const ALLOW_FINGER_SCROLL = true;
 const RECOGNIZE_DELAY_MS = 800;  // pause after the last pen-up before recognition runs

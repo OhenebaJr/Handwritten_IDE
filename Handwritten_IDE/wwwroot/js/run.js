@@ -11,6 +11,8 @@
     let warning = '';   // shown at the top of the output when some rows still have uncertain words
 
     runBtn.addEventListener('click', () => {
+        // Run sits in the top bar, so bring the output into view
+        document.getElementById('outputHeading').scrollIntoView({ behavior: 'smooth', block: 'start' });
         const code = editorApi.getCode();
         if (!code.trim()) {
             output.textContent = 'Nothing to run.';

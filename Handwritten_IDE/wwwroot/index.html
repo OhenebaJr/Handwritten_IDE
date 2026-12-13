@@ -4,26 +4,37 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-    <title>Stroke capture prototype</title>
+    <title>Handwritten C# IDE</title>
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
-    <h1>Stroke capture prototype</h1>
-    <div class="toolbar">
-        <button id="viewBtn"><span id="viewLabel">Show code</span><span id="codeDot" class="dot" hidden></span></button>
-        <button id="eraserBtn" aria-pressed="false">Eraser: off</button>
-        <button id="clearBtn">Clear</button>
-        <button id="exportBtn">Export JSON</button>
+    <header class="topbar">
+        <h1>Handwritten C# IDE</h1>
         <input id="projectName" type="text" placeholder="Project name" maxlength="60" autocomplete="off" autocapitalize="off" spellcheck="false">
         <button id="saveBtn">Save</button>
         <button id="openBtn">Open</button>
         <input id="openFile" type="file" accept=".json,application/json" hidden>
+        <span class="spacer"></span>
+        <button id="runBtn">Run</button>
+        <button id="menuBtn" aria-label="More options" aria-expanded="false" aria-controls="appMenu">&#8943;</button>
+
+        <div id="appMenu" class="app-menu" hidden>
+            <input id="testName" type="text" placeholder="Test name" maxlength="60" autocomplete="off" autocapitalize="off" spellcheck="false">
+            <button id="logBtn">Generate log file</button>
+            <span id="logStatus"></span>
+            <hr>
+            <button id="debugBtn" aria-pressed="false">Debug words: off</button>
+            <button id="strokeBtn" aria-pressed="false">Stroke details: off</button>
+            <button id="exportBtn">Export JSON</button>
+            <span id="status">Strokes: 0 | Rows: 0</span>
+        </div>
+    </header>
+
+    <div class="toolbar">
+        <button id="viewBtn"><span id="viewLabel">Show code</span><span id="codeDot" class="dot" hidden></span></button>
+        <button id="eraserBtn" aria-pressed="false">Eraser: off</button>
+        <button id="clearBtn">Clear</button>
         <span id="projectStatus"></span>
-        <button id="debugBtn" aria-pressed="false">Debug words: off</button>
-        <input id="testName" type="text" placeholder="Test name" maxlength="60" autocomplete="off" autocapitalize="off" spellcheck="false">
-        <button id="logBtn">Generate log file</button>
-        <span id="logStatus"></span>
-        <span id="status">Strokes: 0 | Rows: 0</span>
         <span id="recognizeStatus"></span>
     </div>
 
@@ -39,16 +50,12 @@
         <div id="editor"></div>
     </div>
 
-    <div class="toolbar">
-        <button id="runBtn">Run</button>
-    </div>
-
     <h3>Problems <span id="problemCount"></span></h3>
     <ul id="problems" class="problems">
         <li class="none">No problems</li>
     </ul>
 
-    <h3>Output</h3>
+    <h3 id="outputHeading">Output</h3>
     <pre id="output">(not run yet)</pre>
     <div id="inputRow" class="input-row" hidden>
         <input id="inputBox" type="text" autocomplete="off" autocapitalize="off"
@@ -71,10 +78,12 @@
         </div>
     </div>
 
-    <h3>Strokes per row</h3>
-    <pre id="rowSummary">(none yet)</pre>
-    <h3>Last Stroke</h3>
-    <pre id="lastStroke">(none yet)</pre>
+    <div id="strokeDetails" hidden>
+        <h3>Strokes per row</h3>
+        <pre id="rowSummary">(none yet)</pre>
+        <h3>Last Stroke</h3>
+        <pre id="lastStroke">(none yet)</pre>
+    </div>
 
     <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs/loader.js"></script>
     <script src="js/editor.js"></script>
@@ -88,5 +97,6 @@
     <script src="js/debugwords.js"></script>
     <script src="js/capture.js"></script>
     <script src="js/storage.js"></script>
+    <script src="js/topbar.js"></script>
 </body>
 </html>

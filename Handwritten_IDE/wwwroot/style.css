@@ -390,3 +390,89 @@ pre {
     #recognizeStatus:empty {
         display: none;
     }
+
+/* Top bar: stays visible while the page is scrolled */
+.topbar {
+    position: sticky;
+    top: 0;
+    z-index: 15;
+    display: flex;
+    gap: .6rem;
+    align-items: center;
+    margin: -1rem -1rem .75rem;
+    padding: .5rem 1rem;
+    background: #fff;
+    border-bottom: 1px solid #c8d4e3;
+}
+
+    .topbar h1 {
+        margin: 0 .4rem 0 0;
+        font-size: 18px;
+        white-space: nowrap;
+    }
+
+    .topbar button,
+    .toolbar button {
+        min-height: 40px;
+        padding: 0 14px;
+        font-size: 15px;
+    }
+
+    .topbar #projectName {
+        min-width: 0;
+    }
+
+.spacer {
+    flex: 1;
+}
+
+#outputHeading {
+    scroll-margin-top: 70px; /* so the top bar does not cover it */
+}
+
+.app-menu {
+    position: absolute;
+    top: 100%;
+    right: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: .5rem;
+    width: 230px;
+    padding: .6rem;
+    background: #fff;
+    border: 1px solid #7f8da0;
+    border-radius: 8px;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, .25);
+}
+
+    .app-menu[hidden] {
+        display: none;
+    }
+
+    .app-menu #testName {
+        width: auto;
+    }
+
+    .app-menu hr {
+        width: 100%;
+        margin: 0;
+        border: 0;
+        border-top: 1px solid #c8d4e3;
+    }
+
+    .app-menu button.active {
+        background: #1a73e8;
+        color: #fff;
+        border-color: #1a73e8;
+    }
+
+#status {
+    font-size: 13px;
+    color: #555;
+}
+
+/* The recognition badge sits at the bottom so it does not cover the top bar */
+#recognizeStatus {
+    top: auto;
+    bottom: 8px;
+}
