@@ -57,6 +57,16 @@
         add('test-start', { reason });
     }
 
+    // Rows that came from an opened project file. They appear in the summary only if something happens to
+    // them in this test, so text written in an earlier session does not count towards this one.
+    function loadedRows(texts) {
+        for (const [row, text] of Object.entries(texts)) {
+            const s = stateOf(Number(row));
+            s.raw = text;
+            s.loaded = true;
+        }
+    }
+
     // ---- Events from the rest of the app ----
     function event(type, data) {
         data = data || {};
@@ -288,6 +298,7 @@
         for (const r of [...keys].sort((a, b) => a - b)) {
             const finalText = (data.override[r] !== undefined ? data.override[r] : data.rows[r]) || '';
             const s = rowState.get(r);
+            if (s && s.loaded && !s.recognitions && s.firstCorrectionMs === null) continue;   // untouched since opening
             const raw = s && s.raw !== null ? s.raw : (data.rows[r] || '');
             if (!raw && !finalText) continue;
             const charDistance = editDistance(raw, finalText);
@@ -428,7 +439,7 @@
     document.getElementById('logBtn').addEventListener('click', generate);
 
     window.evalLog = {
-        reset, event, recognition, tapOpened, tapClosed, correction, typedChange, remapRows,
+        reset, loadedRows, event, recognition, tapOpened, tapClosed, correction, typedChange, remapRows,
         typingBlur() { if (typing.size) closeTyping('blur'); },
         buildLog     // used by the tests
     };

@@ -355,7 +355,8 @@ pre {
 }
 
 /* Test log */
-#testName {
+#testName,
+#projectName {
     font-size: 16px;
     width: 150px;
     padding: 4px 8px;
@@ -365,7 +366,8 @@ pre {
     user-select: text;
 }
 
-#logStatus {
+#logStatus,
+#projectStatus {
     font-size: 13px;
     color: #555;
 }

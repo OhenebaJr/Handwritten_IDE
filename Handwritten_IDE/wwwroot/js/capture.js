@@ -725,6 +725,88 @@ window.rowApi = {
     rowHasStrokes: r => strokes.some(s => s.row === r)
 };
 
+// ---- Project state (used by storage.js to save and open project files) ----
+// Waits for recognition that is still pending, so the saved text matches the saved strokes.
+// Gives up after a few seconds; rows still pending are listed in the file and recognized after opening.
+async function finishRecognition() {
+    const deadline = performance.now() + 5000;
+    while ((recognizeInFlight || dirtyRows.size > 0) && performance.now() < deadline) {
+        if (recognizeInFlight) { await new Promise(done => setTimeout(done, 100)); continue; }
+        clearTimeout(recognizeTimer);
+        await runRecognition();
+        if (dirtyRows.size > 0) break;     // recognition failed or new strokes arrived
+    }
+}
+
+function getProjectState() {
+    return {
+        layout: { lineHeight: LINE_HEIGHT, topMargin: TOP_MARGIN, gutterWidth: GUTTER_WIDTH, indentWidth: INDENT_WIDTH },
+        rows,
+        strokes,
+        indent: rowIndent,
+        recognizedRows,
+        recognizedWords,
+        typedRows: rowOverride,
+        pendingRows: [...dirtyRows]
+    };
+}
+
+// Replaces the whole workspace with a saved state (already checked by storage.js)
+function setProjectState(state) {
+    document.getElementById('clearBtn').click();    // empties everything and starts a new test log
+
+    const saved = state.layout;
+    const indent = state.indent || {};
+    // If the layout constants were tuned after saving, move everything so it stays on its row
+    const dx = row => GUTTER_WIDTH - saved.gutterWidth + (indent[row] || 0) * (INDENT_WIDTH - saved.indentWidth);
+    const dy = row => TOP_MARGIN - saved.topMargin + row * (LINE_HEIGHT - saved.lineHeight);
+
+    let lastRow = -1, maxX = 0, maxId = 0;
+    for (const s of state.strokes) {
+        for (const p of s.points) {
+            p.x += dx(s.row);
+            p.y += dy(s.row);
+            if (p.x > maxX) maxX = p.x;
+        }
+        if (s.row > lastRow) lastRow = s.row;
+        if (s.id > maxId) maxId = s.id;
+        strokes.push(s);
+    }
+    for (const [row, words] of Object.entries(state.recognizedWords || {})) {
+        for (const w of words) { w.x += dx(row); w.y += dy(row); }
+    }
+    Object.assign(rowIndent, indent);
+    Object.assign(recognizedRows, state.recognizedRows);
+    Object.assign(recognizedWords, state.recognizedWords);
+    Object.assign(rowOverride, state.typedRows);
+    clearTimeout(typedTimer);
+    typedRows.clear();
+
+    nextId = maxId + 1;
+    rows = Math.max(INITIAL_ROWS, state.rows || 0, lastRow + 1 + MIN_EMPTY_ROWS);
+    contentWidth = strokes.length ? maxX + RIGHT_PADDING : 0;
+
+    // The loaded text is the starting point of the new log
+    const loaded = {};
+    for (const k of new Set([...Object.keys(recognizedRows), ...Object.keys(rowOverride)])) loaded[k] = effectiveText(k);
+    evalLog.reset('project-opened');
+    evalLog.loadedRows(loaded);
+
+    resizeCanvas();
+    renderRecognized();
+    updateSummary();
+
+    for (const r of state.pendingRows || []) dirtyRows.add(r);
+    if (dirtyRows.size > 0) scheduleRecognition();
+}
+
+window.projectApi = {
+    finishRecognition,
+    getState: getProjectState,
+    setState: setProjectState,
+    hasWork: () => strokes.length > 0 || Object.keys(rowOverride).length > 0
+};
+
 document.getElementById('clearBtn').addEventListener('click', () => {
     strokes.length = 0;
     current = null;
