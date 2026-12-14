@@ -112,10 +112,13 @@ function majorityRow(points) {
 }
 
 // ---- Drawing ----
+// Canvas colours come from the CSS theme variables
+function themeColor(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+
 function drawRules() {
     const w = canvasWidth();
     ctx.lineWidth = 1;
-    ctx.strokeStyle = '#c8d4e3';
+    ctx.strokeStyle = themeColor('--line');
     for (let r = 0; r < rows; r++) {
         const y = TOP_MARGIN + (r + 1) * LINE_HEIGHT;
         ctx.beginPath();
@@ -125,7 +128,7 @@ function drawRules() {
     }
 
     // Dashed "start writing here" line on indented rows (the gutter line is solid)
-    ctx.strokeStyle = '#7f8da0';
+    ctx.strokeStyle = themeColor('--guide');
     ctx.lineWidth = 2;
     ctx.setLineDash([5, 4]);
     for (let r = 0; r < rows; r++) {
@@ -152,7 +155,7 @@ function setInkStyle() {
     ctx.lineWidth = 2;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    ctx.strokeStyle = '#1b2333';
+    ctx.strokeStyle = themeColor('--ink');
 }
 
 function redraw() {
@@ -858,5 +861,6 @@ eraserBtn.addEventListener('click', () => setEraserMode(!eraserMode));
 window.addEventListener('viewchange', e => { if (e.detail.view === 'write') resizeCanvas(); });
 
 window.addEventListener('resize', resizeCanvas);
+window.addEventListener('themechange', redraw);
 resizeCanvas();
 updateSummary();

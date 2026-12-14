@@ -208,7 +208,9 @@
     });
 
     require(['vs/editor/editor.main'], function () {
+        window.addEventListener('themechange', () => monaco.editor.setTheme(themeApi.monacoTheme()));
         editor = monaco.editor.create(document.getElementById('editor'), {
+            theme: themeApi.monacoTheme(),
             value: pendingText,
             language: 'csharp',
             readOnly: false,

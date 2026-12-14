@@ -10,6 +10,12 @@
     --accent: #2449b8;
     --on-accent: #ffffff;
     --danger: #b3261e;
+    --guide: #7f8da0;
+    --selected: #dbe7fb;
+    --keep: #e7f5e9;
+    --keep-border: #8bc79a;
+    --note: #f3efff;
+    color-scheme: light;
 }
 
 button {
@@ -100,7 +106,7 @@ body {
 }
 
 .gutter-cell.selected {
-    background: #dbe7fb;
+    background: var(--selected);
 }
 
 .gutter-cell {
@@ -228,11 +234,12 @@ pre {
     }
 
         .row-menu button:active {
-            background: #e6eefb;
+            background: var(--selected);
         }
 
         .row-menu button:disabled {
-            color: #9aa3ae;
+            color: var(--muted);
+            opacity: .6;
         }
 
             .row-menu button:disabled:active {
@@ -240,7 +247,7 @@ pre {
             }
 
         .row-menu button.danger {
-            color: #b3261e;
+            color: var(--danger);
         }
 
     .row-menu .menu-note {
@@ -295,7 +302,7 @@ pre {
     }
 
     #debugTable td.flag {
-        color: #c5221f;
+        color: var(--danger);
         font-weight: bold;
     }
 
@@ -348,8 +355,8 @@ pre {
     }
 
         .corr-popup button.corr-keep {
-            background: #e7f5e9;
-            border-color: #8bc79a;
+            background: var(--keep);
+            border-color: var(--keep-border);
         }
 
         .corr-popup button.corr-cancel {
@@ -388,7 +395,7 @@ pre {
 
 /* Note in the problems list about problems hidden on rows with uncertain words */
 .problems li.hidden-note {
-    background: #f3efff;
+    background: var(--note);
     border-left: 4px solid #7950f2;
     font-style: italic;
 }
@@ -420,7 +427,7 @@ pre {
     z-index: 20;
     padding: 2px 8px;
     border-radius: 6px;
-    background: rgba(255, 255, 255, .92);
+    background: var(--surface);
     font-size: 13px;
     color: var(--muted);
     pointer-events: none;
@@ -533,7 +540,7 @@ pre {
         min-width: 80px;
         border: 1px solid var(--border);
         background: var(--surface);
-        color: #000;
+        color: var(--ink);
     }
 
         .segmented button:first-child {
@@ -611,3 +618,29 @@ pre {
             background: var(--danger);
             border-color: var(--danger);
         }
+
+/* Dark theme colours (theme.js sets data-theme on <html>) */
+:root[data-theme="dark"] {
+    --page: #141924;
+    --surface: #1d2331;
+    --panel: #232a3a;
+    --ink: #e6eaf2;
+    --muted: #9ca8bc;
+    --line: #333d52;
+    --border: #4a566e;
+    --accent: #7ea2ff;
+    --on-accent: #10162a;
+    --danger: #ff8a80;
+    --guide: #7b88a3;
+    --selected: #2e3b5c;
+    --keep: #1f3a2a;
+    --keep-border: #3f7a55;
+    --note: #2b2545;
+    color-scheme: dark;
+}
+
+    /* The pale red above is for text; a filled red button needs a darker one behind white text */
+    :root[data-theme="dark"] .dialog-buttons button.danger {
+        background: #b3261e;
+        border-color: #b3261e;
+    }
