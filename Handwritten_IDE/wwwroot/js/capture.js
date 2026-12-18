@@ -251,6 +251,11 @@ async function runRecognition() {
         }
         const strokeCounts = {};
         for (const r of rowsToSend) strokeCounts[r + 1] = payload.strokes.filter(s => s.row === r).length;
+        // Rebuild each row's text without the spaces C# does not use (spacing.js)
+        for (const rr of results) {
+            rr.recognizerText = rr.text;
+            rr.text = spacing.join(rr.words.map(w => w.candidates[0] || ''));
+        }
         evalLog.recognition(rowsToSend, Math.round(performance.now() - requestStarted), results, strokeCounts);
         const oldWords = {};
         for (const r of rowsToSend) { oldWords[r] = recognizedWords[r]; recognizedRows[r] = ''; delete recognizedWords[r]; }
@@ -678,7 +683,7 @@ editorApi.setEditHandler(edits => edits.forEach(e => typedEdit(e.row, e.text)));
 // Corrections made from the alternatives list (correction.js). A corrected or kept word is marked
 // "checked": it is no longer highlighted as uncertain. original keeps the recognizer's first reading.
 function rowTextFromWords(row) {
-    return (recognizedWords[row] || []).map(w => w.candidates[0] || '').join(' ');
+    return spacing.join((recognizedWords[row] || []).map(w => w.candidates[0] || ''));
 }
 
 window.correctionApi = {
@@ -781,6 +786,8 @@ function setProjectState(state) {
     Object.assign(rowIndent, indent);
     Object.assign(recognizedRows, state.recognizedRows);
     Object.assign(recognizedWords, state.recognizedWords);
+    // Files saved before spacing.js hold the spaced text; rebuild it so it matches the word positions
+    for (const row of Object.keys(recognizedWords)) recognizedRows[row] = rowTextFromWords(row);
     Object.assign(rowOverride, state.typedRows);
     clearTimeout(typedTimer);
     typedRows.clear();

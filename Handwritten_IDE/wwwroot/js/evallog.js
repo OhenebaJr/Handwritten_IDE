@@ -130,6 +130,7 @@
             results: results.map(rr => ({
                 row: rr.row + 1,
                 text: rr.text,
+                recognizerText: rr.recognizerText,   // before spacing.js
                 words: rr.words.map(w => ({
                     candidates: w.candidates,
                     box: { x: Math.round(w.x), y: Math.round(w.y), width: Math.round(w.width), height: Math.round(w.height) }

@@ -3,6 +3,8 @@
 // These are the two candidate "uncertain word" signals being measured in phase 1b.
 // Works in the browser (window.wordAnalysis) and in Node (module.exports) so it can be tested alone.
 (function (root) {
+    const spacing = typeof require === 'function' && typeof module !== 'undefined' ? require('./spacing.js') : root.spacing;
+
     // ---- Vocabulary signal ----
     const KEYWORDS = new Set((
         'abstract as base bool break byte case catch char checked class const continue decimal default delegate do double ' +
@@ -82,10 +84,12 @@
             const pad = text ? (data.indent[r] || 0) * indentSpaces : 0;
             lines.push(text ? ' '.repeat(pad) + text : '');
             let col = pad + 1;
-            ranges[r] = words.map(w => {
-                const len = (w.candidates && w.candidates[0] || '').length;
-                const range = { start: col, end: col + len };
-                col += len + 1;                      // words are joined with one space
+            const best = words.map(w => w.candidates && w.candidates[0] || '');
+            const seps = spacing.separators(best);   // same joining as the row text
+            ranges[r] = best.map((word, i) => {
+                col += seps[i].length;
+                const range = { start: col, end: col + word.length };
+                col = range.end;
                 return range;
             });
         }
