@@ -538,6 +538,25 @@
         }
     });
 
+    // ---- iPad: stop selection, the long-press menu and zooming (from the web app's capture.js) ----
+    ['selectstart', 'contextmenu', 'dblclick'].forEach(type =>
+        area.addEventListener(type, e => e.preventDefault())
+    );
+    document.addEventListener('selectstart', e => {
+        const el = e.target.nodeType === 1 ? e.target : e.target.parentElement;
+        if (!el || !el.closest('#timings')) e.preventDefault();
+    });
+    // pinch-zoom gestures that start in the pad
+    ['gesturestart', 'gesturechange'].forEach(type => document.addEventListener(type, e => e.preventDefault()));
+    // the second tap of a quick double tap on the writing area (rapid pen taps, such as dots) would zoom the page;
+    // buttons are covered by touch-action: manipulation, so their taps are never cancelled
+    let lastTouchEnd = 0;
+    area.addEventListener('touchend', e => {
+        const now = e.timeStamp;
+        if (now - lastTouchEnd < 350) e.preventDefault();
+        lastTouchEnd = now;
+    }, { passive: false });
+
     window.addEventListener('resize', resize);
     resize();
 })();
