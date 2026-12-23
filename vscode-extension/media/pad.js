@@ -529,6 +529,8 @@
             logLine('Error: ' + msg.message);
         } else if (msg.type === 'editorScroll') {
             scrollToRow(msg.topLine);
+        } else if (msg.type === 'load') {
+            loadSaved(msg.strokes, msg.indent);
         } else if (msg.type === 'remap') {
             // lines were added or removed in the editor: move the rows and their handwriting the same way
             layoutVersion = msg.layoutVersion;
@@ -557,6 +559,25 @@
         lastTouchEnd = now;
     }, { passive: false });
 
+    // ---- Saved handwriting (the extension reads it from <file>.ink.json) ----
+    function loadSaved(saved, indent) {
+        strokes.length = 0;
+        let maxX = 0, maxId = 0;
+        for (const s of saved) {
+            strokes.push(s);
+            if (s.id > maxId) maxId = s.id;
+            for (const p of s.points) if (p.x > maxX) maxX = p.x;
+        }
+        nextId = maxId + 1;
+        for (const k of Object.keys(rowIndent)) delete rowIndent[k];
+        Object.assign(rowIndent, indent);
+        contentWidth = maxX + RIGHT_PADDING;
+        fitRows();
+        resize();
+        statusEl.textContent = `Opened the saved handwriting (${saved.length} strokes).`;
+    }
+
     window.addEventListener('resize', resize);
     resize();
+    vscode.postMessage({ type: 'ready', layout: { lineHeight: LINE_HEIGHT, topMargin: TOP_MARGIN, gutterWidth: GUTTER_WIDTH, indentWidth: INDENT_WIDTH } });
 })();

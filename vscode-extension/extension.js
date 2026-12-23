@@ -1,4 +1,4 @@
-// Handwritten C# - step 4
+// Handwritten C# - step 6
 // Opens a writing pad (webview) beside the code editor. The pad sends the strokes of changed rows
 // to this extension, which forwards them to the recognition server (/api/recognize) and writes the
 // text into the editor line with the same number.
@@ -15,6 +15,8 @@
 //   added or erased on top of them
 // - typing in the editor makes the row's text "typed"; adding or removing lines in the editor moves
 //   the pad's rows with them
+// - the handwriting is saved next to the code file (Program.cs -> Program.cs.ink.json) shortly after
+//   every change and restored when the pad is opened on that file again
 
 const vscode = require('vscode');
 const fs = require('fs');
@@ -24,7 +26,10 @@ const wordAnalysis = require('./lib/wordanalysis.js');
 
 const INDENT_SPACES = 4;       // spaces per indent step of the pad
 const SCROLL_ECHO_MS = 400;    // scroll events this soon after our own scroll are ignored
-const REFRESH_DELAY_MS = 300;   // wait for a short pause before the highlights are worked out again
+const REFRESH_DELAY_MS = 300;
+const SAVE_DELAY_MS = 1000;    // the handwriting file is written this long after the last change
+const INK_FORMAT = 'handwritten-csharp-ink';
+const INK_VERSION = 1;   // wait for a short pause before the highlights are worked out again
 
 let panel = null;              // the writing pad, only one at a time
 let targetUri = null;          // the document the pad writes into
@@ -37,6 +42,12 @@ const rowText = {};            // row -> text built from the words (without inde
 const rowWords = {};           // row -> [{ candidates, x, y, width, height, checked, method, original }]
 const rowIndent = {};          // row -> indent steps (mirrors the pad)
 const rowOverride = {};        // row -> whole line typed in the editor; replaces the recognized text
+const rowStrokes = {};         // row -> the row's strokes, as last sent for recognition (for saving)
+let padLayout = { lineHeight: 35, topMargin: 10, gutterWidth: 44, indentWidth: 40 };   // sent by the pad
+let inkUri = null;             // where the handwriting is saved; null = not saved (damaged file)
+let saveTimer = null;
+let pendingLoad = null;        // saved handwriting to send to the pad once it is ready
+let inkFileExists = false;     // no empty file is created for a pad that was never written in
 
 let marks = [];                // uncertain words: { row, index, kind, start, end, candidates, errors, unknownNames }
 let refreshTimer = null;
@@ -104,15 +115,22 @@ function openPad(context) {
             localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, 'media')]
         }
     );
-    panel.webview.html = padHtml(panel.webview, context);
-    panel.onDidDispose(() => { panel = null; resetState(); }, null, context.subscriptions);
     panel.webview.onDidReceiveMessage(msg => handleMessage(msg), null, context.subscriptions);
-    scheduleValidate();
+    panel.onDidDispose(() => {
+        panel = null;
+        saveNow();       // keep the last changes; the state is copied before it is reset
+        resetState();
+    }, null, context.subscriptions);
+    inkUri = targetUri.with({ path: targetUri.path + '.ink.json' });
+    pendingLoad = loadInk(editor.document);   // read while the pad page loads
+    panel.webview.html = padHtml(panel.webview, context);
 }
 
 // The pad's handwriting is lost when it is closed, so the word state goes too
 function resetState() {
-    for (const obj of [rowText, rowWords, rowIndent, rowOverride]) for (const k of Object.keys(obj)) delete obj[k];
+    clearTimeout(saveTimer);
+    layoutVersion = 0;   // a newly opened pad starts counting from 0 too
+    for (const obj of [rowText, rowWords, rowIndent, rowOverride, rowStrokes]) for (const k of Object.keys(obj)) delete obj[k];
     marks = [];
     applyDecorations();
 }
@@ -121,6 +139,10 @@ async function handleMessage(msg) {
     switch (msg.type) {
         case 'ping':
             post({ type: 'pong', id: msg.id });
+            return;
+        case 'ready':
+            if (msg.layout) padLayout = msg.layout;
+            await sendSavedInk();
             return;
         case 'recognize':
             await recognize(msg);
@@ -169,6 +191,8 @@ async function recognize(msg) {
         if (!stale) {
             const regions = msg.regions || [];
             for (const r of msg.rows) {
+                const sent = msg.strokes.filter(st => st.row === r);
+                if (sent.length) rowStrokes[r] = sent; else delete rowStrokes[r];
                 const old = rowWords[r];
                 delete rowWords[r];
                 rowText[r] = '';
@@ -248,6 +272,8 @@ function carryOverCorrections(oldWords, newWords, regions) {
 async function setIndent(row, level, dx) {
     if (level) rowIndent[row] = level; else delete rowIndent[row];
     for (const w of rowWords[row] || []) w.x += dx;   // the handwriting moved; keep the word boxes on it
+    for (const st of rowStrokes[row] || []) for (const p of st.points) p.x += dx;
+    scheduleSave();
     if (rowOverride[row] !== undefined) return;       // typed rows keep what was typed
     if (rowText[row]) {
         await writeLines([{ row, text: lineFor(row) }]);
@@ -259,7 +285,7 @@ async function clearRows(rows) {
     const lines = [];
     for (const r of rows) {
         const had = rowText[r] || rowOverride[r] !== undefined;
-        delete rowText[r]; delete rowWords[r]; delete rowIndent[r]; delete rowOverride[r];
+        delete rowText[r]; delete rowWords[r]; delete rowIndent[r]; delete rowOverride[r]; delete rowStrokes[r];
         if (had) lines.push({ row: r, text: '' });
     }
     await writeLines(lines);
@@ -268,7 +294,19 @@ async function clearRows(rows) {
 
 // Moves every row value through fn(oldRow) -> newRow or null (row removed)
 function remapState(fn) {
-    for (const obj of [rowText, rowWords, rowIndent, rowOverride]) {
+    // strokes and word boxes move down or up with their row
+    const dy = (from, to) => (to - from) * padLayout.lineHeight;
+    for (const k of Object.keys(rowStrokes)) {
+        const nk = fn(+k);
+        if (nk === null || nk === +k) continue;
+        for (const st of rowStrokes[k]) { st.row = nk; for (const p of st.points) p.y += dy(+k, nk); }
+    }
+    for (const k of Object.keys(rowWords)) {
+        const nk = fn(+k);
+        if (nk === null || nk === +k) continue;
+        for (const w of rowWords[k]) w.y += dy(+k, nk);
+    }
+    for (const obj of [rowText, rowWords, rowIndent, rowOverride, rowStrokes]) {
         const moved = {};
         for (const k of Object.keys(obj)) {
             const nk = fn(+k);
@@ -377,6 +415,7 @@ function onDocumentChange(e) {
 // Named scheduleValidate for the callers above; nothing is sent anywhere, the highlights are
 // worked out from the words and the errors VS Code already has for the file.
 function scheduleValidate() {
+    scheduleSave();   // everything that changes the highlights also changes what is saved
     clearTimeout(refreshTimer);
     refreshTimer = setTimeout(refreshMarks, REFRESH_DELAY_MS);
 }
@@ -472,6 +511,90 @@ function applyDecorations() {
         ed.setDecorations(decoVocab, ranges('vocab'));
         ed.setDecorations(decoBoth, ranges('both'));
     }
+}
+
+// ---- Saving the handwriting ----
+// Same structure and field names as the web app's .hwide.json project files, except that typedRows
+// hold whole lines (with their spaces), because typing happens in the editor here.
+function scheduleSave() {
+    if (!inkUri) return;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveNow, SAVE_DELAY_MS);
+}
+
+function inkState() {
+    const strokes = [];
+    for (const k of Object.keys(rowStrokes)) strokes.push(...rowStrokes[k]);
+    return {
+        format: INK_FORMAT, version: INK_VERSION,
+        file: path.basename(targetUri.path), savedAt: new Date().toISOString(),
+        layout: padLayout,
+        strokes,
+        indent: { ...rowIndent },
+        recognizedRows: { ...rowText },
+        recognizedWords: rowWords,
+        typedRows: { ...rowOverride }
+    };
+}
+
+function saveNow() {
+    clearTimeout(saveTimer);
+    if (!inkUri || !targetUri) return;
+    const empty = Object.keys(rowStrokes).length === 0 && Object.keys(rowOverride).length === 0;
+    if (empty && !inkFileExists) return;
+    inkFileExists = true;
+    const uri = inkUri;
+    const json = JSON.stringify(inkState());   // copied now, so a reset right after does not matter
+    vscode.workspace.fs.writeFile(uri, Buffer.from(json, 'utf8')).then(undefined, err =>
+        vscode.window.showWarningMessage('Saving the handwriting failed: ' + (err.message || err)));
+}
+
+// Reads the saved handwriting for the file and restores the row state; returns what the pad needs
+async function loadInk(doc) {
+    let raw;
+    inkFileExists = false;
+    try { raw = await vscode.workspace.fs.readFile(inkUri); } catch { return null; }   // nothing saved yet
+    inkFileExists = true;
+    let saved;
+    try { saved = JSON.parse(Buffer.from(raw).toString('utf8')); } catch { saved = null; }
+    const problem = inkProblem(saved);
+    if (problem) {
+        vscode.window.showWarningMessage(`${path.basename(inkUri.path)}: ${problem}. The handwriting was not opened and will not be saved over this file.`);
+        inkUri = null;
+        return null;
+    }
+    const byRow = {};
+    for (const st of saved.strokes) (byRow[st.row] = byRow[st.row] || []).push(st);
+    Object.assign(rowStrokes, byRow);
+    Object.assign(rowIndent, saved.indent || {});
+    Object.assign(rowText, saved.recognizedRows || {});
+    Object.assign(rowWords, saved.recognizedWords || {});
+    Object.assign(rowOverride, saved.typedRows || {});
+    // The code file wins: lines changed since the handwriting was saved count as typed
+    for (const k of Object.keys(rowText)) {
+        const r = +k;
+        const line = r < doc.lineCount ? doc.lineAt(r).text : '';
+        if (rowOverride[r] === undefined && line !== lineFor(r)) rowOverride[r] = line;
+    }
+    return { strokes: saved.strokes, indent: saved.indent || {} };
+}
+
+function inkProblem(p) {
+    if (!p || p.format !== INK_FORMAT) return 'this is not a handwriting file';
+    if (p.version !== INK_VERSION) return `unsupported file version ${p.version}`;
+    const isObject = v => !!v && typeof v === 'object';
+    const strokesOk = Array.isArray(p.strokes) && p.strokes.every(st =>
+        st && Number.isInteger(st.row) && st.row >= 0 && Array.isArray(st.points) && st.points.length > 0
+        && st.points.every(pt => pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)));
+    const wordsOk = isObject(p.recognizedWords) && Object.values(p.recognizedWords).every(Array.isArray);
+    return strokesOk && wordsOk && isObject(p.recognizedRows) && isObject(p.typedRows) ? null : 'the file is damaged';
+}
+
+async function sendSavedInk() {
+    const loaded = pendingLoad ? await pendingLoad : null;
+    pendingLoad = null;
+    if (loaded && loaded.strokes.length) post({ type: 'load', strokes: loaded.strokes, indent: loaded.indent });
+    refreshMarks();
 }
 
 // ---- Alternatives list ----
