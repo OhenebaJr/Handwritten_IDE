@@ -1,7 +1,8 @@
-// Writing pad (step 2). Ported from the web app's capture.js and rowmenu.js:
+// Writing pad (step 3). Ported from the web app's capture.js and rowmenu.js:
 // pen draws, finger scrolls, eraser removes whole strokes, a tap on a row number opens the row menu
-// (insert, delete, indent). Changed rows are recognized after a pause. The extension writes the
-// text into the editor line with the same number, and the pad and editor scroll together.
+// (insert, delete, indent). Changed rows are recognized after a pause. The extension keeps the
+// recognized words and writes the text into the editor line with the same number. The pad keeps the
+// strokes, the indentation and the places where strokes were added or erased since the last recognition.
 (function () {
     const vscode = acquireVsCodeApi();
 
@@ -41,7 +42,7 @@
 
     const dirtyRows = new Set();
     const rowIndent = {};            // row -> indent steps
-    const rowText = {};              // row -> last recognized text (without indentation)
+    let dirtyRegions = [];           // boxes { row, x0, y0, x1, y1 } of strokes added or erased since the last recognition
     let recognizeTimer = null;
     let requestId = 0;
     let layoutVersion = 0;           // bumped on insert/delete row; stale results are recognized again
@@ -181,6 +182,7 @@
         for (let i = strokes.length - 1; i >= 0; i--) {
             if (strokeTouched(strokes[i], x, y)) {
                 dirtyRows.add(strokes[i].row);
+                addDirtyRegion(strokes[i]);
                 strokes.splice(i, 1);
                 removed = true;
             }
@@ -271,6 +273,7 @@
             current.row = majorityRow(current.points);
             strokes.push(current);
             dirtyRows.add(current.row);
+            addDirtyRegion(current);
             let maxX = 0;
             for (const p of current.points) if (p.x > maxX) maxX = p.x;
             if (maxX + RIGHT_PADDING > canvasWidth()) contentWidth = maxX + RIGHT_PADDING;
@@ -302,17 +305,30 @@
         return { id: s.id, pointerType: s.pointerType, row: s.row, points: pts };
     }
 
+    // Remembers where a stroke was added or erased, so corrections there are not carried over
+    function addDirtyRegion(stroke) {
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (const p of stroke.points) {
+            if (p.x < x0) x0 = p.x;
+            if (p.y < y0) y0 = p.y;
+            if (p.x > x1) x1 = p.x;
+            if (p.y > y1) y1 = p.y;
+        }
+        const pad = 4;   // strokes right next to a word count as touching it
+        dirtyRegions.push({ row: stroke.row, x0: x0 - pad, y0: y0 - pad, x1: x1 + pad, y1: y1 + pad });
+    }
+
     function recognizeDirty() {
         if (dirtyRows.size === 0) return;
         const sendRows = [...dirtyRows];
         dirtyRows.clear();
         const id = ++requestId;
         const sent = strokes.filter(s => sendRows.includes(s.row)).map(compact);
-        const indent = {};
-        for (const r of sendRows) if (rowIndent[r]) indent[r] = rowIndent[r];
-        const msg = { type: 'recognize', id, strokes: sent, rows: sendRows, indent, layoutVersion };
+        const regions = dirtyRegions.filter(g => sendRows.includes(g.row));
+        dirtyRegions = dirtyRegions.filter(g => !sendRows.includes(g.row));
+        const msg = { type: 'recognize', id, strokes: sent, rows: sendRows, regions, layoutVersion };
         const bytes = JSON.stringify(sent).length;
-        pending[id] = { sentAt: performance.now(), rows: sendRows, bytes };
+        pending[id] = { sentAt: performance.now(), rows: sendRows, bytes, regions };
         statusEl.textContent = 'Recognizing row ' + sendRows.map(r => r + 1).join(', ') + ' ...';
         vscode.postMessage(msg);
     }
@@ -322,11 +338,6 @@
         div.textContent = new Date().toLocaleTimeString() + '  ' + text;
         timingsEl.prepend(div);
         return div;
-    }
-
-    function lineText(r) {
-        const t = rowText[r] || '';
-        return t ? ' '.repeat((rowIndent[r] || 0) * 4) + t : '';
     }
 
     // ---- Rows: indent, insert, delete ----
@@ -343,8 +354,9 @@
         if (maxX + RIGHT_PADDING > canvasWidth()) contentWidth = maxX + RIGHT_PADDING;
         fitRows();
         resize();
+        for (const rg of dirtyRegions) if (rg.row === r) { rg.x0 += dx; rg.x1 += dx; }
         // the words stay the same, so only the spaces in the editor change
-        if (rowText[r]) vscode.postMessage({ type: 'setLines', lines: [{ row: r, text: lineText(r) }] });
+        vscode.postMessage({ type: 'setIndent', row: r, level, dx });
     }
 
     // Moves every per-row value through fn(oldRow) -> newRow or null (row removed)
@@ -357,15 +369,21 @@
             for (const p of s.points) p.y += dy;
             s.row = nr;
         }
-        for (const obj of [rowIndent, rowText]) {
-            const moved = {};
-            for (const k of Object.keys(obj)) {
-                const nk = fn(+k);
-                if (nk !== null) moved[nk] = obj[k];
-                delete obj[k];
-            }
-            Object.assign(obj, moved);
+        const moved = {};
+        for (const k of Object.keys(rowIndent)) {
+            const nk = fn(+k);
+            if (nk !== null) moved[nk] = rowIndent[k];
+            delete rowIndent[k];
         }
+        Object.assign(rowIndent, moved);
+        const moveRegion = rg => {
+            const nr = fn(rg.row);
+            if (nr === null) return null;
+            const dy = (nr - rg.row) * LINE_HEIGHT;
+            return { row: nr, x0: rg.x0, x1: rg.x1, y0: rg.y0 + dy, y1: rg.y1 + dy };
+        };
+        dirtyRegions = dirtyRegions.map(moveRegion).filter(Boolean);
+        for (const p of Object.values(pending)) p.regions = (p.regions || []).map(moveRegion).filter(Boolean);
         const d = [...dirtyRows].map(fn).filter(r => r !== null);
         dirtyRows.clear();
         d.forEach(r => dirtyRows.add(r));
@@ -430,15 +448,15 @@
     // ---- Clear ----
     document.getElementById('clearBtn').addEventListener('click', () => {
         const used = new Set(strokes.map(s => s.row));
-        for (const k of Object.keys(rowText)) used.add(+k);
+        for (const k of Object.keys(rowIndent)) used.add(+k);
         strokes.length = 0;
         dirtyRows.clear();
+        dirtyRegions = [];
         for (const k of Object.keys(rowIndent)) delete rowIndent[k];
-        for (const k of Object.keys(rowText)) delete rowText[k];
         contentWidth = 0;
         fitRows();
         resize();
-        if (used.size) vscode.postMessage({ type: 'setLines', lines: [...used].map(row => ({ row, text: '' })) });
+        if (used.size) vscode.postMessage({ type: 'clear', rows: [...used] });
     });
 
     // ---- Scroll sync (by row: pad row N at the top = editor line N at the top) ----
@@ -488,12 +506,11 @@
                 // rows were inserted or deleted while recognizing: recognize those rows again
                 delete pending[msg.id];
                 p.rows.forEach(r => dirtyRows.add(r));
+                dirtyRegions = dirtyRegions.concat(p.regions || []);
                 scheduleRecognition();
                 return;
             }
-            for (const r of p.rows) delete rowText[r];
-            for (const r of msg.rows) rowText[r.row] = r.text;
-            const text = msg.rows.map(r => `${r.row + 1}: ${r.text}`).join(' | ');
+            const text = msg.rows.filter(r => r.text).map(r => `${r.row + 1}: ${r.text}`).join(' | ');
             statusEl.textContent = text || '(row cleared)';
             p.line = logLine(`total ${total.toFixed(0)} ms (server ${msg.serverMs} ms, tunnel ~${(total - msg.serverMs).toFixed(0)} ms, ${(p.bytes / 1024).toFixed(1)} kB)  ${text}`);
         } else if (msg.type === 'applied') {
@@ -502,11 +519,22 @@
             delete pending[msg.id];
             if (p.line) p.line.textContent += `  [editor +${msg.editMs} ms]`;
         } else if (msg.type === 'error') {
+            const p = pending[msg.id];
             delete pending[msg.id];
+            if (p) {   // put the rows back so the next pause retries them
+                p.rows.forEach(r => dirtyRows.add(r));
+                dirtyRegions = dirtyRegions.concat(p.regions || []);
+            }
             statusEl.textContent = 'Error: ' + msg.message + ' (is the recognition server running?)';
             logLine('Error: ' + msg.message);
         } else if (msg.type === 'editorScroll') {
             scrollToRow(msg.topLine);
+        } else if (msg.type === 'remap') {
+            // lines were added or removed in the editor: move the rows and their handwriting the same way
+            layoutVersion = msg.layoutVersion;
+            remapRows(r => (r < msg.a ? r : r < msg.b ? null : r + msg.delta));
+            fitRows();
+            resize();
         }
     });
 
