@@ -1,0 +1,29 @@
+{
+  "name": "handwritten-csharp",
+  "displayName": "Handwritten C#",
+  "description": "Write C# code with a stylus. Strokes are recognized by the Windows ink recognizer and written into the editor.",
+  "version": "0.0.1",
+  "publisher": "oheneba",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/OhenebaJr/Handwritten_IDE" },
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["Other"],
+  "extensionKind": ["workspace"],
+  "main": "./extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "commands": [
+      { "command": "handwrittenCsharp.openPad", "title": "Handwritten C#: Open Writing Pad" }
+    ],
+    "configuration": {
+      "title": "Handwritten C#",
+      "properties": {
+        "handwrittenCsharp.serverUrl": {
+          "type": "string",
+          "default": "http://localhost:5000",
+          "description": "Address of the recognition server (the Handwritten_IDE ASP.NET app) as seen from the machine the extension runs on."
+        }
+      }
+    }
+  }
+}

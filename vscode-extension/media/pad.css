@@ -1,0 +1,13 @@
+html, body { margin: 0; padding: 0; height: 100%; overflow: hidden;
+  font-family: var(--vscode-font-family); font-size: var(--vscode-font-size);
+  color: var(--vscode-foreground); background: var(--vscode-editor-background); }
+body { display: flex; flex-direction: column; }
+#bar { display: flex; gap: 8px; align-items: center; padding: 6px 8px;
+  border-bottom: 1px solid var(--vscode-panel-border); flex: 0 0 auto; }
+#bar button { background: var(--vscode-button-background); color: var(--vscode-button-foreground);
+  border: none; padding: 6px 12px; border-radius: 2px; font: inherit; }
+#status { opacity: 0.8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#area { flex: 1 1 auto; overflow: auto; position: relative; }
+#ink { display: block; touch-action: none; }
+#timings { flex: 0 0 auto; max-height: 30%; overflow: auto; padding: 4px 8px;
+  border-top: 1px solid var(--vscode-panel-border); font-family: var(--vscode-editor-font-family); font-size: 12px; }
