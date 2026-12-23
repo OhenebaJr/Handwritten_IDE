@@ -1,8 +1,8 @@
 {
   "name": "handwritten-csharp",
   "displayName": "Handwritten C#",
-  "description": "Write C# code with a stylus. Strokes are recognized by the Windows ink recognizer and written into the editor.",
-  "version": "0.0.3",
+  "description": "Write code with a stylus. Strokes are recognized by the Windows ink recognizer and written into the editor. Built and tested for C#.",
+  "version": "0.0.4",
   "publisher": "oheneba",
   "license": "MIT",
   "repository": {
@@ -37,7 +37,7 @@
         "handwrittenCsharp.serverUrl": {
           "type": "string",
           "default": "http://localhost:5000",
-          "description": "Address of the recognition server (the Handwritten_IDE ASP.NET app) as seen from the machine the extension runs on."
+          "description": "Address of the recognition server (the Handwritten_IDE ASP.NET app) as seen from the machine the extension runs on. Only /api/recognize is used."
         }
       }
     }

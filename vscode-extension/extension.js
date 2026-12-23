@@ -1,15 +1,18 @@
-// Handwritten C# - step 3
+// Handwritten C# - step 4
 // Opens a writing pad (webview) beside the code editor. The pad sends the strokes of changed rows
 // to this extension, which forwards them to the recognition server (/api/recognize) and writes the
 // text into the editor line with the same number.
 //
 // This extension owns the recognized words of every row (as capture.js did in the web app):
 // - the row text is built from the best candidate of each word with the web app's spacing rules (lib/spacing.js)
-// - uncertain words (a Roslyn error touches them, or they contain an unknown name; lib/wordanalysis.js)
-//   are highlighted in the editor; tapping one opens the alternatives list
+// - uncertain words (an error touches them, or they contain an unknown name; lib/wordanalysis.js)
+//   are highlighted in the editor; tapping one opens the alternatives list. The errors are the ones
+//   VS Code already has for the file (for C#: the C# extension, which runs Roslyn), so this extension
+//   does not check or run code itself
+// - C# rules (spacing between words, the unknown-name check) are used only for .cs files; other
+//   languages get plain spaces between words and the error signal only (untested)
 // - corrected or kept words stay corrected when the row is recognized again, unless strokes were
 //   added or erased on top of them
-// - Roslyn problems are shown only on confirmed rows (no highlighted words, or typed in the editor)
 // - typing in the editor makes the row's text "typed"; adding or removing lines in the editor moves
 //   the pad's rows with them
 
@@ -21,7 +24,7 @@ const wordAnalysis = require('./lib/wordanalysis.js');
 
 const INDENT_SPACES = 4;       // spaces per indent step of the pad
 const SCROLL_ECHO_MS = 400;    // scroll events this soon after our own scroll are ignored
-const VALIDATE_DELAY_MS = 300;
+const REFRESH_DELAY_MS = 300;   // wait for a short pause before the highlights are worked out again
 
 let panel = null;              // the writing pad, only one at a time
 let targetUri = null;          // the document the pad writes into
@@ -35,16 +38,15 @@ const rowWords = {};           // row -> [{ candidates, x, y, width, height, che
 const rowIndent = {};          // row -> indent steps (mirrors the pad)
 const rowOverride = {};        // row -> whole line typed in the editor; replaces the recognized text
 
-let marks = [];                // uncertain words: { row, index, kind, start, end, candidates, roslyn, unknownNames }
-let validateTimer = null;
-let validateId = 0;
-let lastValidated = { code: null, list: [] };
-let lastMarkKey = '';          // the mark the cursor is in, so the list opens once per tap
+let marks = [];                // uncertain words: { row, index, kind, start, end, candidates, errors, unknownNames }
+let refreshTimer = null;
+let lastMarkKey = '';
+let isCSharp = true;           // C# rules (spacing, unknown names) only for .cs files          // the mark the cursor is in, so the list opens once per tap
 
-let decoRoslyn, decoVocab, decoBoth, diagnostics, statusItem;
+let decoError, decoVocab, decoBoth;
 
 function activate(context) {
-    decoRoslyn = vscode.window.createTextEditorDecorationType({
+    decoError = vscode.window.createTextEditorDecorationType({
         backgroundColor: 'rgba(255, 140, 0, 0.30)', borderColor: '#e8590c', borderStyle: 'none none solid none', borderWidth: '0 0 2px 0'
     });
     decoVocab = vscode.window.createTextEditorDecorationType({
@@ -53,11 +55,9 @@ function activate(context) {
     decoBoth = vscode.window.createTextEditorDecorationType({
         backgroundColor: 'rgba(255, 140, 0, 0.30)', borderColor: '#7950f2', borderStyle: 'none none solid none', borderWidth: '0 0 2px 0'
     });
-    diagnostics = vscode.languages.createDiagnosticCollection('handwrittenCsharp');
-    statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
 
     context.subscriptions.push(
-        decoRoslyn, decoVocab, decoBoth, diagnostics, statusItem,
+        decoError, decoVocab, decoBoth,
         vscode.commands.registerCommand('handwrittenCsharp.openPad', () => openPad(context)),
         vscode.commands.registerCommand('handwrittenCsharp.showAlternatives', () => showAlternativesAtCursor()),
         vscode.window.onDidChangeTextEditorVisibleRanges(e => {
@@ -68,7 +68,11 @@ function activate(context) {
         }),
         vscode.window.onDidChangeTextEditorSelection(e => onSelection(e)),
         vscode.window.onDidChangeVisibleTextEditors(() => applyDecorations()),
-        vscode.workspace.onDidChangeTextDocument(e => onDocumentChange(e))
+        vscode.workspace.onDidChangeTextDocument(e => onDocumentChange(e)),
+        // the language extension (for C#: the C# extension) finished checking the file
+        vscode.languages.onDidChangeDiagnostics(e => {
+            if (targetUri && e.uris.some(u => u.toString() === targetUri.toString())) scheduleValidate();
+        })
     );
 }
 
@@ -88,6 +92,7 @@ function openPad(context) {
     }
     if (!targetUri || !isTarget(editor.document)) resetState();
     targetUri = editor.document.uri;
+    isCSharp = editor.document.languageId === 'csharp' || targetUri.toString().toLowerCase().endsWith('.cs');
 
     panel = vscode.window.createWebviewPanel(
         'handwrittenCsharp.pad',
@@ -109,10 +114,7 @@ function openPad(context) {
 function resetState() {
     for (const obj of [rowText, rowWords, rowIndent, rowOverride]) for (const k of Object.keys(obj)) delete obj[k];
     marks = [];
-    lastValidated = { code: null, list: [] };
     applyDecorations();
-    diagnostics?.clear();
-    statusItem?.hide();
 }
 
 async function handleMessage(msg) {
@@ -194,7 +196,8 @@ async function recognize(msg) {
 }
 
 function textFromWords(r) {
-    return spacing.join((rowWords[r] || []).map(w => w.candidates[0] || ''));
+    const best = (rowWords[r] || []).map(w => w.candidates[0] || '');
+    return isCSharp ? spacing.join(best) : best.join(' ');
 }
 
 // The line the editor should show for a row
@@ -370,10 +373,12 @@ function onDocumentChange(e) {
     scheduleValidate();
 }
 
-// ---- Uncertain words and Roslyn problems ----
+// ---- Uncertain words ----
+// Named scheduleValidate for the callers above; nothing is sent anywhere, the highlights are
+// worked out from the words and the errors VS Code already has for the file.
 function scheduleValidate() {
-    clearTimeout(validateTimer);
-    validateTimer = setTimeout(validate, VALIDATE_DELAY_MS);
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(refreshMarks, REFRESH_DELAY_MS);
 }
 
 // The data wordanalysis.js expects. Lines that did not come from the pad (typed, or already in the
@@ -396,47 +401,41 @@ async function analysisData() {
     return data;
 }
 
-async function validate() {
+// VS Code's errors for the file in the form wordanalysis.js uses (1-based lines and columns)
+function fileErrors() {
+    return vscode.languages.getDiagnostics(targetUri)
+        .filter(d => d.severity === vscode.DiagnosticSeverity.Error)
+        .map(d => ({
+            severity: 'Error',
+            id: d.code === undefined ? '' : String(typeof d.code === 'object' ? d.code.value : d.code),
+            source: d.source || '',
+            message: d.message,
+            startLine: d.range.start.line + 1, startColumn: d.range.start.character + 1,
+            endLine: d.range.end.line + 1, endColumn: d.range.end.character + 1
+        }));
+}
+
+// For files that are not C#: words joined with one space, and no unknown-name check
+function analysePlain(data, errors) {
+    const rows = {};
+    for (const key of Object.keys(data.words)) {
+        const r = Number(key);
+        let col = (data.indent[r] || 0) * INDENT_SPACES + 1;
+        rows[r] = data.words[r].map((w, i) => {
+            if (i > 0) col += 1;
+            const range = { start: col, end: col + (w.candidates[0] || '').length };
+            col = range.end;
+            return { range, roslyn: wordAnalysis.diagnosticsFor(errors, r + 1, range.start, range.end), unknownNames: [] };
+        });
+    }
+    return { rows };
+}
+
+async function refreshMarks() {
     if (!targetUri) return;
     const data = await analysisData();
-    const code = wordAnalysis.analyse(data, [], INDENT_SPACES).code;
-    let list = [];
-    if (code && code === lastValidated.code) {
-        list = lastValidated.list;
-    } else if (code) {
-        showMarks(data, [], false);   // unknown names are known at once; Roslyn errors follow
-        const id = ++validateId;
-        try {
-            const serverUrl = vscode.workspace.getConfiguration('handwrittenCsharp').get('serverUrl');
-            const res = await fetch(serverUrl.replace(/\/$/, '') + '/api/validate', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ code })
-            });
-            if (!res.ok) throw new Error('HTTP ' + res.status);
-            list = await res.json();
-        } catch (err) {
-            statusItem.text = '$(warning) Roslyn check failed: ' + (err.message || err);
-            statusItem.show();
-            return;
-        }
-        if (id !== validateId) return;   // the code changed while waiting
-        lastValidated = { code, list };
-    }
-    showMarks(data, list, true);
-}
-
-function classify(info) {
-    const roslynErrors = info.roslyn.filter(d => d.severity === 'Error');
-    const unknown = info.unknownNames.length > 0;
-    if (roslynErrors.length && unknown) return 'both';
-    if (roslynErrors.length) return 'roslyn';
-    if (unknown) return 'vocab';
-    return null;
-}
-
-function showMarks(data, list, known) {
-    const analysis = wordAnalysis.analyse(data, list, INDENT_SPACES);
+    const errors = fileErrors();
+    const analysis = isCSharp ? wordAnalysis.analyse(data, errors, INDENT_SPACES) : analysePlain(data, errors);
     marks = [];
     for (const key of Object.keys(analysis.rows)) {
         const row = Number(key);
@@ -449,46 +448,29 @@ function showMarks(data, list, known) {
                 row, index, kind,
                 start: info.range.start - 1, end: info.range.end - 1,   // 0-based, end exclusive
                 candidates: word.candidates.slice(),
-                roslyn: info.roslyn.filter(d => d.severity === 'Error').map(d => ({ id: d.id, message: d.message })),
+                errors: info.roslyn.map(d => ({ id: d.id, source: d.source, message: d.message })),
                 unknownNames: info.unknownNames.slice()
             });
         });
     }
     applyDecorations();
-    if (known) showProblems(list);
+}
+
+function classify(info) {
+    const error = info.roslyn.length > 0;
+    const unknown = info.unknownNames.length > 0;
+    if (error && unknown) return 'both';
+    if (error) return 'error';
+    if (unknown) return 'vocab';
+    return null;
 }
 
 function applyDecorations() {
     const ranges = kind => marks.filter(m => m.kind === kind).map(m => new vscode.Range(m.row, m.start, m.row, m.end));
     for (const ed of targetEditors()) {
-        ed.setDecorations(decoRoslyn, ranges('roslyn'));
+        ed.setDecorations(decoError, ranges('error'));
         ed.setDecorations(decoVocab, ranges('vocab'));
         ed.setDecorations(decoBoth, ranges('both'));
-    }
-}
-
-// Roslyn problems are shown only on confirmed rows: rows without highlighted words.
-// On the other rows they may be recognition errors, not mistakes in the program.
-function showProblems(list) {
-    const unconfirmed = new Set(marks.map(m => m.row));
-    const shown = list.filter(d => !unconfirmed.has(d.startLine - 1));
-    const hidden = list.filter(d => unconfirmed.has(d.startLine - 1));
-    diagnostics.set(targetUri, shown.map(d => {
-        const diag = new vscode.Diagnostic(
-            new vscode.Range(d.startLine - 1, d.startColumn - 1, d.endLine - 1, d.endColumn - 1),
-            d.message,
-            d.severity === 'Error' ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning);
-        diag.code = d.id;
-        diag.source = 'Roslyn (handwriting)';
-        return diag;
-    }));
-    if (hidden.length) {
-        const rows = [...new Set(hidden.map(d => d.startLine))].sort((a, b) => a - b);
-        statusItem.text = `$(eye-closed) ${hidden.length} problem(s) hidden`;
-        statusItem.tooltip = `Row(s) ${rows.join(', ')} still have uncertain words`;
-        statusItem.show();
-    } else {
-        statusItem.hide();
     }
 }
 
@@ -518,7 +500,7 @@ function showAlternativesAtCursor() {
 
 async function showAlternatives(mark) {
     const reasons = [
-        ...mark.roslyn.map(d => `Roslyn ${d.id}: ${d.message}`),
+        ...mark.errors.map(d => `${[d.source, d.id].filter(Boolean).join(' ')}: ${d.message}`),
         ...(mark.unknownNames.length ? [`Unknown name: ${mark.unknownNames.join(', ')}`] : [])
     ];
     const items = [];
