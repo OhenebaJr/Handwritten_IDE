@@ -4,10 +4,20 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden;
 body { display: flex; flex-direction: column; }
 #bar { display: flex; gap: 8px; align-items: center; padding: 6px 8px;
   border-bottom: 1px solid var(--vscode-panel-border); flex: 0 0 auto; }
-#bar button { background: var(--vscode-button-background); color: var(--vscode-button-foreground);
-  border: none; padding: 6px 12px; border-radius: 2px; font: inherit; }
+button { background: var(--vscode-button-secondaryBackground, #555); color: var(--vscode-button-secondaryForeground, #fff);
+  border: none; padding: 8px 12px; border-radius: 2px; font: inherit; min-height: 36px; }
+button.active { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+button:disabled { opacity: 0.4; }
+button.danger { color: var(--vscode-errorForeground, #f48771); }
 #status { opacity: 0.8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #area { flex: 1 1 auto; overflow: auto; position: relative; }
 #ink { display: block; touch-action: none; }
-#timings { flex: 0 0 auto; max-height: 30%; overflow: auto; padding: 4px 8px;
+#timings { flex: 0 0 auto; max-height: 25%; overflow: auto; padding: 4px 8px;
   border-top: 1px solid var(--vscode-panel-border); font-family: var(--vscode-editor-font-family); font-size: 12px; }
+#menuBackdrop { position: fixed; inset: 0; }
+#rowMenu { position: fixed; display: flex; flex-direction: column; gap: 4px; padding: 6px;
+  background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
+  border: 1px solid var(--vscode-menu-border, var(--vscode-panel-border)); border-radius: 4px; min-width: 200px; }
+#rowMenu button { text-align: left; }
+#rowMenu .note { padding: 6px 4px; }
+[hidden] { display: none !important; }

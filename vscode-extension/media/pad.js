@@ -1,42 +1,79 @@
-// Writing pad (step 1 spike). Same stroke format and row logic as the web app's capture.js,
-// kept small on purpose: pen draws, finger scrolls, changed rows are recognized after a pause.
+// Writing pad (step 2). Ported from the web app's capture.js and rowmenu.js:
+// pen draws, finger scrolls, eraser removes whole strokes, a tap on a row number opens the row menu
+// (insert, delete, indent). Changed rows are recognized after a pause. The extension writes the
+// text into the editor line with the same number, and the pad and editor scroll together.
 (function () {
     const vscode = acquireVsCodeApi();
 
+    // ---- Tunable constants (same values as the web app) ----
     const LINE_HEIGHT = 35;          // px per ruled row
     const TOP_MARGIN = 10;           // px above the first row
     const GUTTER_WIDTH = 44;         // px for the row numbers; strokes starting here are ignored
-    const ROWS = 30;
-    const WIDTH = 1600;
+    const INITIAL_ROWS = 20;
+    const MIN_EMPTY_ROWS = 10;       // keep at least this many empty rows below the last used row
     const ALLOWED_TYPES = ['pen'];
-    const RECOGNIZE_DELAY_MS = 800;
+    const RECOGNIZE_DELAY_MS = 800;  // pause after the last pen-up before recognition runs
+    const RIGHT_PADDING = 200;       // px of empty space kept right of the rightmost stroke
+    const TAP_SLOP = 10;             // px a tap on a row number may move
+    const TAP_MAX_MS = 500;          // longest press that still counts as a tap
+    const INDENT_WIDTH = 40;         // px of one indent step (equals 4 spaces in the code)
+    const ERASER_RADIUS = 10;        // px around the pen tip that counts as touching a stroke
+    const SCROLL_ECHO_MS = 400;      // our own scroll events this soon after a sync are ignored
 
     const area = document.getElementById('area');
     const canvas = document.getElementById('ink');
     const ctx = canvas.getContext('2d');
     const statusEl = document.getElementById('status');
     const timingsEl = document.getElementById('timings');
+    const eraserBtn = document.getElementById('eraserBtn');
+    const menu = document.getElementById('rowMenu');
+    const backdrop = document.getElementById('menuBackdrop');
 
     const strokes = [];
     let current = null;
     let nextId = 1;
+    let rows = INITIAL_ROWS;
+    let contentWidth = 0;
     let touchScroll = null;
+    let gutterTap = null;
+    let eraserMode = false;
+    let erasing = null;
+
     const dirtyRows = new Set();
+    const rowIndent = {};            // row -> indent steps
+    const rowText = {};              // row -> last recognized text (without indentation)
     let recognizeTimer = null;
     let requestId = 0;
-    const pending = {};              // request id -> { sentAt, rows }
+    let layoutVersion = 0;           // bumped on insert/delete row; stale results are recognized again
+    const pending = {};              // request id -> { sentAt, rows, bytes, line }
+    let ignoreScrollUntil = 0;
+    let lastSentTopRow = -1;
 
-    function themeColor(name, fallback) {
-        const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-        return v || fallback;
+    // ---- Layout ----
+    function canvasHeight() { return TOP_MARGIN + rows * LINE_HEIGHT; }
+    function canvasWidth() { return Math.max(area.clientWidth, contentWidth); }
+    function writeStartX(row) { return GUTTER_WIDTH + (rowIndent[row] || 0) * INDENT_WIDTH; }
+
+    function lastUsedRow() {
+        let last = -1;
+        for (const s of strokes) if (s.row > last) last = s.row;
+        for (const k of Object.keys(rowIndent)) if (+k > last) last = +k;
+        return last;
+    }
+
+    // Keeps MIN_EMPTY_ROWS empty rows below the last used row
+    function fitRows() {
+        const need = Math.max(INITIAL_ROWS, lastUsedRow() + 1 + MIN_EMPTY_ROWS);
+        if (need !== rows) { rows = need; return true; }
+        return false;
     }
 
     function resize() {
         const dpr = window.devicePixelRatio || 1;
-        const h = TOP_MARGIN + ROWS * LINE_HEIGHT;
-        canvas.style.width = WIDTH + 'px';
+        const w = canvasWidth(), h = canvasHeight();
+        canvas.style.width = w + 'px';
         canvas.style.height = h + 'px';
-        canvas.width = WIDTH * dpr;
+        canvas.width = w * dpr;
         canvas.height = h * dpr;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         redraw();
@@ -44,7 +81,7 @@
 
     function rowOfY(y) {
         const r = Math.floor((y - TOP_MARGIN) / LINE_HEIGHT);
-        return Math.max(0, Math.min(ROWS - 1, r));
+        return Math.max(0, Math.min(rows - 1, r));
     }
 
     function majorityRow(points) {
@@ -60,26 +97,47 @@
         return best;
     }
 
+    // ---- Drawing ----
+    function themeColor(name, fallback) {
+        const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+        return v || fallback;
+    }
+
     function redraw() {
-        ctx.clearRect(0, 0, WIDTH, canvas.height);
-        const fg = themeColor('--vscode-foreground', '#888');
-        // rules and row numbers
+        const w = canvasWidth(), h = canvasHeight();
+        ctx.clearRect(0, 0, w, h);
+        const ruleColor = themeColor('--vscode-editorLineNumber-foreground', '#999');
         ctx.lineWidth = 1;
-        ctx.strokeStyle = themeColor('--vscode-editorLineNumber-foreground', '#999');
-        ctx.fillStyle = ctx.strokeStyle;
-        ctx.font = '12px sans-serif';
+        ctx.setLineDash([]);
+        ctx.strokeStyle = ruleColor;
+        ctx.fillStyle = ruleColor;
+        ctx.font = '13px sans-serif';
         ctx.textAlign = 'right';
         ctx.textBaseline = 'middle';
-        for (let r = 0; r < ROWS; r++) {
+        for (let r = 0; r < rows; r++) {
             const y = TOP_MARGIN + (r + 1) * LINE_HEIGHT;
             ctx.globalAlpha = 0.35;
-            ctx.beginPath(); ctx.moveTo(GUTTER_WIDTH, y); ctx.lineTo(WIDTH, y); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(GUTTER_WIDTH, y); ctx.lineTo(w, y); ctx.stroke();
             ctx.globalAlpha = 1;
             ctx.fillText(String(r + 1), GUTTER_WIDTH - 8, y - LINE_HEIGHT / 2);
         }
-        ctx.beginPath(); ctx.moveTo(GUTTER_WIDTH, 0); ctx.lineTo(GUTTER_WIDTH, canvas.height); ctx.stroke();
-        // ink
-        ctx.strokeStyle = fg;
+        ctx.beginPath(); ctx.moveTo(GUTTER_WIDTH, 0); ctx.lineTo(GUTTER_WIDTH, h); ctx.stroke();
+
+        // dashed "start writing here" line on indented rows
+        ctx.strokeStyle = themeColor('--vscode-focusBorder', '#3794ff');
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 4]);
+        for (let r = 0; r < rows; r++) {
+            if (!rowIndent[r]) continue;
+            const x = writeStartX(r);
+            ctx.beginPath();
+            ctx.moveTo(x, TOP_MARGIN + r * LINE_HEIGHT);
+            ctx.lineTo(x, TOP_MARGIN + (r + 1) * LINE_HEIGHT);
+            ctx.stroke();
+        }
+        ctx.setLineDash([]);
+
+        ctx.strokeStyle = themeColor('--vscode-editor-foreground', '#ddd');
         ctx.lineWidth = 2;
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
@@ -100,15 +158,68 @@
         return { x: e.clientX - r.left, y: e.clientY - r.top, t: Math.round(e.timeStamp), pressure: e.pressure };
     }
 
+    // ---- Eraser ----
+    function distToSegment(px, py, a, b) {
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const len2 = dx * dx + dy * dy;
+        let t = len2 === 0 ? 0 : ((px - a.x) * dx + (py - a.y) * dy) / len2;
+        t = Math.max(0, Math.min(1, t));
+        return Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy));
+    }
+
+    function strokeTouched(stroke, x, y) {
+        const pts = stroke.points;
+        if (pts.length === 1) return Math.hypot(x - pts[0].x, y - pts[0].y) <= ERASER_RADIUS;
+        for (let i = 1; i < pts.length; i++) {
+            if (distToSegment(x, y, pts[i - 1], pts[i]) <= ERASER_RADIUS) return true;
+        }
+        return false;
+    }
+
+    function eraseAt(x, y) {
+        let removed = false;
+        for (let i = strokes.length - 1; i >= 0; i--) {
+            if (strokeTouched(strokes[i], x, y)) {
+                dirtyRows.add(strokes[i].row);
+                strokes.splice(i, 1);
+                removed = true;
+            }
+        }
+        return removed;
+    }
+
+    function setEraserMode(on) {
+        eraserMode = on;
+        eraserBtn.textContent = on ? 'Eraser: on' : 'Eraser: off';
+        eraserBtn.classList.toggle('active', on);
+        eraserBtn.setAttribute('aria-pressed', String(on));
+    }
+    eraserBtn.addEventListener('click', () => setEraserMode(!eraserMode));
+
+    // ---- Pointer handling ----
     canvas.addEventListener('pointerdown', e => {
+        const p = pos(e);
+        // pen or finger on a row number: a short tap opens the row menu
+        if (p.x < GUTTER_WIDTH && (e.pointerType === 'touch' || ALLOWED_TYPES.includes(e.pointerType))) {
+            canvas.setPointerCapture(e.pointerId);
+            gutterTap = { id: e.pointerId, row: rowOfY(p.y), x: e.clientX, y: e.clientY, t: e.timeStamp };
+            if (e.pointerType === 'touch') touchScroll = { id: e.pointerId, x: e.clientX, y: e.clientY };
+            return;
+        }
         if (e.pointerType === 'touch') {
+            canvas.setPointerCapture(e.pointerId);
             touchScroll = { id: e.pointerId, x: e.clientX, y: e.clientY };
             return;
         }
         if (!ALLOWED_TYPES.includes(e.pointerType)) return;
-        const p = pos(e);
-        if (p.x < GUTTER_WIDTH) return;
+        e.preventDefault();
         canvas.setPointerCapture(e.pointerId);
+        if (eraserMode) {
+            erasing = { id: e.pointerId, changed: eraseAt(p.x, p.y) };
+            if (erasing.changed) redraw();
+            return;
+        }
+        if (p.x < writeStartX(rowOfY(p.y))) return;
         current = { id: nextId++, pointerType: e.pointerType, points: [p] };
         clearTimeout(recognizeTimer);
     });
@@ -120,65 +231,245 @@
             touchScroll.x = e.clientX; touchScroll.y = e.clientY;
             return;
         }
-        if (!current) return;
         const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
-        for (const ce of events) current.points.push(pos(ce));
-        redraw();
+        const list = events.length ? events : [e];
+        if (erasing && e.pointerId === erasing.id) {
+            let removed = false;
+            for (const ev of list) { const p = pos(ev); if (eraseAt(p.x, p.y)) removed = true; }
+            if (removed) { erasing.changed = true; redraw(); }
+            return;
+        }
+        if (!current) return;
+        for (const ev of list) {
+            const p = pos(ev);
+            const prev = current.points[current.points.length - 1];
+            current.points.push(p);
+            ctx.beginPath(); ctx.moveTo(prev.x, prev.y); ctx.lineTo(p.x, p.y); ctx.stroke();
+        }
     });
 
-    function endStroke(e) {
+    function endPointer(e) {
+        if (gutterTap && e.pointerId === gutterTap.id) {
+            const g = gutterTap;
+            gutterTap = null;
+            if (touchScroll && touchScroll.id === e.pointerId) touchScroll = null;
+            const isTap = e.type === 'pointerup'
+                && Math.hypot(e.clientX - g.x, e.clientY - g.y) <= TAP_SLOP
+                && e.timeStamp - g.t <= TAP_MAX_MS;
+            if (isTap) openMenu(g.row, e.clientX, e.clientY);
+            return;
+        }
         if (touchScroll && e.pointerId === touchScroll.id) { touchScroll = null; return; }
+        if (erasing && e.pointerId === erasing.id) {
+            const changed = erasing.changed;
+            erasing = null;
+            if (changed) scheduleRecognition();
+            return;
+        }
         if (!current) return;
         if (current.points.length >= 2) {
             current.row = majorityRow(current.points);
             strokes.push(current);
             dirtyRows.add(current.row);
+            let maxX = 0;
+            for (const p of current.points) if (p.x > maxX) maxX = p.x;
+            if (maxX + RIGHT_PADDING > canvasWidth()) contentWidth = maxX + RIGHT_PADDING;
         }
         current = null;
-        redraw();
+        fitRows();
+        resize();
+        scheduleRecognition();
+    }
+    canvas.addEventListener('pointerup', endPointer);
+    canvas.addEventListener('pointercancel', endPointer);
+
+    // ---- Recognition ----
+    function scheduleRecognition() {
         clearTimeout(recognizeTimer);
         recognizeTimer = setTimeout(recognizeDirty, RECOGNIZE_DELAY_MS);
     }
-    canvas.addEventListener('pointerup', endStroke);
-    canvas.addEventListener('pointercancel', endStroke);
+
+    // Smaller request: fewer decimals, no repeated points
+    function compact(s) {
+        const pts = [];
+        let prev = null;
+        for (const p of s.points) {
+            const q = { x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10, t: p.t, pressure: Math.round((p.pressure || 0) * 100) / 100 };
+            if (prev && prev.x === q.x && prev.y === q.y) continue;
+            pts.push(q);
+            prev = q;
+        }
+        return { id: s.id, pointerType: s.pointerType, row: s.row, points: pts };
+    }
 
     function recognizeDirty() {
         if (dirtyRows.size === 0) return;
-        const rows = [...dirtyRows];
+        const sendRows = [...dirtyRows];
         dirtyRows.clear();
         const id = ++requestId;
-        const sent = strokes.filter(s => rows.includes(s.row));
-        pending[id] = { sentAt: performance.now(), rows };
-        statusEl.textContent = 'Recognizing rows ' + rows.map(r => r + 1).join(', ') + ' ...';
-        vscode.postMessage({ type: 'recognize', id, strokes: sent });
+        const sent = strokes.filter(s => sendRows.includes(s.row)).map(compact);
+        const indent = {};
+        for (const r of sendRows) if (rowIndent[r]) indent[r] = rowIndent[r];
+        const msg = { type: 'recognize', id, strokes: sent, rows: sendRows, indent, layoutVersion };
+        const bytes = JSON.stringify(sent).length;
+        pending[id] = { sentAt: performance.now(), rows: sendRows, bytes };
+        statusEl.textContent = 'Recognizing row ' + sendRows.map(r => r + 1).join(', ') + ' ...';
+        vscode.postMessage(msg);
     }
-
-    // ---- Ping test: 10 round trips pad -> extension -> pad, without the recognizer ----
-    let pingStart = {}, pingTimes = [];
-    document.getElementById('pingBtn').addEventListener('click', () => {
-        pingTimes = [];
-        sendPing(1);
-    });
-    function sendPing(n) {
-        pingStart[n] = performance.now();
-        vscode.postMessage({ type: 'ping', id: n });
-    }
-
-    document.getElementById('clearBtn').addEventListener('click', () => {
-        const usedRows = [...new Set(strokes.map(s => s.row))];
-        strokes.length = 0;
-        dirtyRows.clear();
-        redraw();
-        // clear the matching lines in the code editor
-        if (usedRows.length) vscode.postMessage({ type: 'recognize', id: ++requestId, strokes: [] , emptyRows: usedRows });
-    });
 
     function logLine(text) {
         const div = document.createElement('div');
         div.textContent = new Date().toLocaleTimeString() + '  ' + text;
         timingsEl.prepend(div);
+        return div;
     }
 
+    function lineText(r) {
+        const t = rowText[r] || '';
+        return t ? ' '.repeat((rowIndent[r] || 0) * 4) + t : '';
+    }
+
+    // ---- Rows: indent, insert, delete ----
+    function changeIndent(r, steps) {
+        const level = (rowIndent[r] || 0) + steps;
+        if (level < 0) return;
+        const dx = steps * INDENT_WIDTH;
+        let maxX = 0;
+        for (const s of strokes) {
+            if (s.row !== r) continue;
+            for (const p of s.points) { p.x += dx; if (p.x > maxX) maxX = p.x; }
+        }
+        if (level === 0) delete rowIndent[r]; else rowIndent[r] = level;
+        if (maxX + RIGHT_PADDING > canvasWidth()) contentWidth = maxX + RIGHT_PADDING;
+        fitRows();
+        resize();
+        // the words stay the same, so only the spaces in the editor change
+        if (rowText[r]) vscode.postMessage({ type: 'setLines', lines: [{ row: r, text: lineText(r) }] });
+    }
+
+    // Moves every per-row value through fn(oldRow) -> newRow or null (row removed)
+    function remapRows(fn) {
+        for (let i = strokes.length - 1; i >= 0; i--) {
+            const s = strokes[i];
+            const nr = fn(s.row);
+            if (nr === null) { strokes.splice(i, 1); continue; }
+            const dy = (nr - s.row) * LINE_HEIGHT;
+            for (const p of s.points) p.y += dy;
+            s.row = nr;
+        }
+        for (const obj of [rowIndent, rowText]) {
+            const moved = {};
+            for (const k of Object.keys(obj)) {
+                const nk = fn(+k);
+                if (nk !== null) moved[nk] = obj[k];
+                delete obj[k];
+            }
+            Object.assign(obj, moved);
+        }
+        const d = [...dirtyRows].map(fn).filter(r => r !== null);
+        dirtyRows.clear();
+        d.forEach(r => dirtyRows.add(r));
+        for (const p of Object.values(pending)) p.rows = p.rows.map(fn).filter(r => r !== null);
+    }
+
+    function insertRow(at) {
+        layoutVersion++;
+        remapRows(r => (r >= at ? r + 1 : r));
+        rows++;
+        fitRows();
+        resize();
+        vscode.postMessage({ type: 'insertLine', at, layoutVersion });
+    }
+
+    function deleteRow(at) {
+        layoutVersion++;
+        remapRows(r => (r === at ? null : r > at ? r - 1 : r));
+        rows = Math.max(INITIAL_ROWS, rows - 1);
+        fitRows();
+        resize();
+        vscode.postMessage({ type: 'deleteLine', row: at, layoutVersion });
+    }
+
+    // ---- Row menu ----
+    function closeMenu() { menu.hidden = true; backdrop.hidden = true; }
+    backdrop.addEventListener('pointerdown', closeMenu);
+
+    function addButton(label, onClick, className, disabled) {
+        const b = document.createElement('button');
+        b.textContent = label;
+        if (className) b.className = className;
+        b.disabled = !!disabled;
+        b.addEventListener('click', onClick);
+        menu.appendChild(b);
+    }
+
+    function openMenu(r, x, y) {
+        menu.textContent = '';
+        const hasStrokes = strokes.some(s => s.row === r);
+        addButton('Insert row above', () => { closeMenu(); insertRow(r); });
+        addButton('Insert row below', () => { closeMenu(); insertRow(r + 1); });
+        addButton('Add indentation', () => { closeMenu(); changeIndent(r, 1); });
+        addButton('Remove indentation', () => { closeMenu(); changeIndent(r, -1); }, '', !rowIndent[r]);
+        addButton('Delete row', () => {
+            if (!hasStrokes) { closeMenu(); deleteRow(r); return; }
+            menu.textContent = '';
+            const note = document.createElement('div');
+            note.className = 'note';
+            note.textContent = `Delete row ${r + 1} and its handwriting?`;
+            menu.appendChild(note);
+            addButton('Delete', () => { closeMenu(); deleteRow(r); }, 'danger');
+            addButton('Cancel', closeMenu);
+        }, 'danger');
+        menu.hidden = false;
+        backdrop.hidden = false;
+        const mw = menu.offsetWidth, mh = menu.offsetHeight;
+        menu.style.left = Math.max(4, Math.min(x + 8, window.innerWidth - mw - 4)) + 'px';
+        menu.style.top = Math.max(4, Math.min(y - 10, window.innerHeight - mh - 4)) + 'px';
+    }
+
+    // ---- Clear ----
+    document.getElementById('clearBtn').addEventListener('click', () => {
+        const used = new Set(strokes.map(s => s.row));
+        for (const k of Object.keys(rowText)) used.add(+k);
+        strokes.length = 0;
+        dirtyRows.clear();
+        for (const k of Object.keys(rowIndent)) delete rowIndent[k];
+        for (const k of Object.keys(rowText)) delete rowText[k];
+        contentWidth = 0;
+        fitRows();
+        resize();
+        if (used.size) vscode.postMessage({ type: 'setLines', lines: [...used].map(row => ({ row, text: '' })) });
+    });
+
+    // ---- Scroll sync (by row: pad row N at the top = editor line N at the top) ----
+    let scrollTimer = null;
+    area.addEventListener('scroll', () => {
+        if (performance.now() < ignoreScrollUntil) return;
+        clearTimeout(scrollTimer);
+        scrollTimer = setTimeout(() => {
+            const topRow = Math.max(0, Math.round((area.scrollTop - TOP_MARGIN) / LINE_HEIGHT));
+            if (topRow === lastSentTopRow) return;
+            lastSentTopRow = topRow;
+            vscode.postMessage({ type: 'padScroll', topRow });
+        }, 80);
+    });
+
+    function scrollToRow(row) {
+        if (row + MIN_EMPTY_ROWS > rows) { rows = row + MIN_EMPTY_ROWS; resize(); }
+        ignoreScrollUntil = performance.now() + SCROLL_ECHO_MS;
+        lastSentTopRow = row;
+        area.scrollTop = row === 0 ? 0 : TOP_MARGIN + row * LINE_HEIGHT;
+    }
+
+    // ---- Ping test: 10 round trips pad -> extension -> pad, without the recognizer ----
+    let pingStart = {}, pingTimes = [];
+    document.getElementById('pingBtn').addEventListener('click', () => { pingTimes = []; sendPing(1); });
+    function sendPing(n) {
+        pingStart[n] = performance.now();
+        vscode.postMessage({ type: 'ping', id: n });
+    }
+
+    // ---- Messages from the extension ----
     window.addEventListener('message', e => {
         const msg = e.data;
         if (msg.type === 'pong') {
@@ -192,17 +483,33 @@
         } else if (msg.type === 'recognized') {
             const p = pending[msg.id];
             if (!p) return;
-            delete pending[msg.id];
             const total = performance.now() - p.sentAt;
+            if (msg.layoutVersion !== layoutVersion) {
+                // rows were inserted or deleted while recognizing: recognize those rows again
+                delete pending[msg.id];
+                p.rows.forEach(r => dirtyRows.add(r));
+                scheduleRecognition();
+                return;
+            }
+            for (const r of p.rows) delete rowText[r];
+            for (const r of msg.rows) rowText[r.row] = r.text;
             const text = msg.rows.map(r => `${r.row + 1}: ${r.text}`).join(' | ');
-            statusEl.textContent = text || '(nothing recognized)';
-            logLine(`total ${total.toFixed(0)} ms (server ${msg.serverMs} ms, tunnel ~${(total - msg.serverMs).toFixed(0)} ms)  ${text}`);
+            statusEl.textContent = text || '(row cleared)';
+            p.line = logLine(`total ${total.toFixed(0)} ms (server ${msg.serverMs} ms, tunnel ~${(total - msg.serverMs).toFixed(0)} ms, ${(p.bytes / 1024).toFixed(1)} kB)  ${text}`);
+        } else if (msg.type === 'applied') {
+            const p = pending[msg.id];
+            if (!p) return;
+            delete pending[msg.id];
+            if (p.line) p.line.textContent += `  [editor +${msg.editMs} ms]`;
         } else if (msg.type === 'error') {
             delete pending[msg.id];
             statusEl.textContent = 'Error: ' + msg.message + ' (is the recognition server running?)';
             logLine('Error: ' + msg.message);
+        } else if (msg.type === 'editorScroll') {
+            scrollToRow(msg.topLine);
         }
     });
 
+    window.addEventListener('resize', resize);
     resize();
 })();

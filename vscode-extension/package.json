@@ -2,7 +2,7 @@
   "name": "handwritten-csharp",
   "displayName": "Handwritten C#",
   "description": "Write C# code with a stylus. Strokes are recognized by the Windows ink recognizer and written into the editor.",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "publisher": "oheneba",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/OhenebaJr/Handwritten_IDE" },
