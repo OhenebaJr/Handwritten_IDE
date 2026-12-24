@@ -1,7 +1,8 @@
-// Handwritten C# - step 6
+// Handwritten C# - step 7
 // Opens a writing pad (webview) beside the code editor. The pad sends the strokes of changed rows
-// to this extension, which forwards them to the recognition server (/api/recognize) and writes the
-// text into the editor line with the same number.
+// to this extension, which has them recognized and writes the text into the editor line with the
+// same number. Recognition runs in a helper program bundled with the extension (bin/recognizer, using
+// the web app's InkRecognitionService), or in the Handwritten_IDE server if handwrittenCsharp.serverUrl is set.
 //
 // This extension owns the recognized words of every row (as capture.js did in the web app):
 // - the row text is built from the best candidate of each word with the web app's spacing rules (lib/spacing.js)
@@ -23,6 +24,10 @@ const fs = require('fs');
 const path = require('path');
 const spacing = require('./lib/spacing.js');
 const wordAnalysis = require('./lib/wordanalysis.js');
+const { BundledRecognizer } = require('./lib/recognizer.js');
+
+let bundled = null;            // the bundled recognition helper, started on first use
+let output = null;             // "Handwritten C#" output channel, for the helper's messages
 
 const INDENT_SPACES = 4;       // spaces per indent step of the pad
 const SCROLL_ECHO_MS = 400;    // scroll events this soon after our own scroll are ignored
@@ -57,6 +62,9 @@ let isCSharp = true;           // C# rules (spacing, unknown names) only for .cs
 let decoError, decoVocab, decoBoth;
 
 function activate(context) {
+    output = vscode.window.createOutputChannel('Handwritten C#');
+    bundled = new BundledRecognizer(context.extensionPath, line => output.appendLine(line));
+    context.subscriptions.push(output, { dispose: () => bundled.dispose() });
     decoError = vscode.window.createTextEditorDecorationType({
         backgroundColor: 'rgba(255, 140, 0, 0.30)', borderColor: '#e8590c', borderStyle: 'none none solid none', borderWidth: '0 0 2px 0'
     });
@@ -123,6 +131,7 @@ function openPad(context) {
     }, null, context.subscriptions);
     inkUri = targetUri.with({ path: targetUri.path + '.ink.json' });
     pendingLoad = loadInk(editor.document);   // read while the pad page loads
+    warmUpRecognizer();
     panel.webview.html = padHtml(panel.webview, context);
 }
 
@@ -172,19 +181,45 @@ async function handleMessage(msg) {
 }
 
 // ---- Recognition ----
+function serverUrl() {
+    return (vscode.workspace.getConfiguration('handwrittenCsharp').get('serverUrl') || '').trim().replace(/\/$/, '');
+}
+
+// The bundled helper or the server; both return the rows of /api/recognize
+async function recognizeStrokes(strokes) {
+    const url = serverUrl();
+    if (!url) return bundled.recognize(strokes);
+    const res = await fetch(url + '/api/recognize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ strokes })
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return res.json();
+}
+
+// Starts the helper while the pad opens, so the first row does not wait for it, and says what
+// is wrong if it cannot recognize anything
+async function warmUpRecognizer() {
+    if (serverUrl()) return;
+    try {
+        const installed = await bundled.start();
+        output.appendLine('Handwriting recognizers: ' + (installed.join(', ') || '(none)'));
+        if (installed.length === 0) {
+            vscode.window.showWarningMessage('Windows has no handwriting recognizer installed. Add one in Settings > '
+                + 'Time & language > Language & region: open the options of a language (for example English) and install Handwriting.');
+        }
+    } catch (err) {
+        vscode.window.showErrorMessage(err.message);
+    }
+}
+
 async function recognize(msg) {
-    const serverUrl = vscode.workspace.getConfiguration('handwrittenCsharp').get('serverUrl');
     const received = Date.now();
     try {
         let results = [];
         if (msg.strokes.length > 0) {   // all strokes of these rows erased: nothing to recognize
-            const res = await fetch(serverUrl.replace(/\/$/, '') + '/api/recognize', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ strokes: msg.strokes })
-            });
-            if (!res.ok) throw new Error('HTTP ' + res.status);
-            results = await res.json();
+            results = await recognizeStrokes(msg.strokes);
         }
         const serverMs = Date.now() - received;
         const stale = msg.layoutVersion !== layoutVersion;

@@ -512,7 +512,7 @@
             }
             const text = msg.rows.filter(r => r.text).map(r => `${r.row + 1}: ${r.text}`).join(' | ');
             statusEl.textContent = text || '(row cleared)';
-            p.line = logLine(`total ${total.toFixed(0)} ms (server ${msg.serverMs} ms, tunnel ~${(total - msg.serverMs).toFixed(0)} ms, ${(p.bytes / 1024).toFixed(1)} kB)  ${text}`);
+            p.line = logLine(`total ${total.toFixed(0)} ms (recognizer ${msg.serverMs} ms, tunnel ~${(total - msg.serverMs).toFixed(0)} ms, ${(p.bytes / 1024).toFixed(1)} kB)  ${text}`);
         } else if (msg.type === 'applied') {
             const p = pending[msg.id];
             if (!p) return;
