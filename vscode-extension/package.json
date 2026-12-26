@@ -24,11 +24,14 @@
     "commands": [
       {
         "command": "handwrittenCsharp.openPad",
-        "title": "Handwritten C#: Open Writing Pad"
+        "category": "Handwritten C#",
+        "title": "Open Writing Pad",
+        "icon": "$(edit)"
       },
       {
         "command": "handwrittenCsharp.showAlternatives",
-        "title": "Handwritten C#: Show Alternatives for Word"
+        "category": "Handwritten C#",
+        "title": "Show Alternatives for Word"
       }
     ],
     "configuration": {
@@ -40,6 +43,15 @@
           "description": "Leave empty to use the recognizer bundled with the extension (Windows only). Set to the address of a Handwritten_IDE server (for example http://localhost:5000) to recognize there instead."
         }
       }
+    },
+    "menus": {
+      "editor/title": [
+        {
+          "command": "handwrittenCsharp.openPad",
+          "when": "resourceExtname == .cs",
+          "group": "navigation"
+        }
+      ]
     }
   }
 }

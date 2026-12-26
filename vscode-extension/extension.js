@@ -107,6 +107,11 @@ function openPad(context) {
         return;
     }
     if (panel) {
+        // one pad at a time: it keeps writing into the file it was opened for
+        if (!isTarget(editor.document)) {
+            vscode.window.showInformationMessage(`The writing pad is open for ${path.basename(targetUri.path)}. `
+                + `Close it first to write in ${path.basename(editor.document.uri.path)}.`);
+        }
         panel.reveal(vscode.ViewColumn.Beside);
         return;
     }
@@ -116,7 +121,7 @@ function openPad(context) {
 
     panel = vscode.window.createWebviewPanel(
         'handwrittenCsharp.pad',
-        'Writing Pad',
+        `Writing Pad — ${path.basename(targetUri.path)}`,   // the file the pad writes into
         { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
         {
             enableScripts: true,
