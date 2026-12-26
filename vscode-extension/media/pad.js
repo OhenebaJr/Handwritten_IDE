@@ -25,6 +25,7 @@
     const canvas = document.getElementById('ink');
     const ctx = canvas.getContext('2d');
     const eraserBtn = document.getElementById('eraserBtn');
+    const penBtn = document.getElementById('penBtn');
     const menu = document.getElementById('rowMenu');
     const backdrop = document.getElementById('menuBackdrop');
 
@@ -188,13 +189,16 @@
         return removed;
     }
 
+    // Pen and Eraser work as a two-button switch: exactly one is active
     function setEraserMode(on) {
         eraserMode = on;
-        eraserBtn.textContent = on ? 'Eraser: on' : 'Eraser: off';
         eraserBtn.classList.toggle('active', on);
         eraserBtn.setAttribute('aria-pressed', String(on));
+        penBtn.classList.toggle('active', !on);
+        penBtn.setAttribute('aria-pressed', String(!on));
     }
-    eraserBtn.addEventListener('click', () => setEraserMode(!eraserMode));
+    penBtn.addEventListener('click', () => setEraserMode(false));
+    eraserBtn.addEventListener('click', () => setEraserMode(true));
 
     // ---- Pointer handling ----
     canvas.addEventListener('pointerdown', e => {

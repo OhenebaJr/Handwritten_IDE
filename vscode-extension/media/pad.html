@@ -9,8 +9,14 @@
 </head>
 <body>
 <div id="bar">
-  <button id="eraserBtn" aria-pressed="false">Eraser: off</button>
-  <button id="clearBtn">Clear</button>
+  <div class="seg" role="group" aria-label="Tool">
+    <button id="penBtn" class="active" aria-pressed="true" title="Write">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/></svg>Pen</button>
+    <button id="eraserBtn" aria-pressed="false" title="Erase whole strokes">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 20l-4-4 10-10 6 6-8 8z"/><path d="M9 11l6 6"/><path d="M8 20h12"/></svg>Eraser</button>
+  </div>
+  <span class="spacer"></span>
+  <button id="clearBtn" class="danger" title="Remove all handwriting and its code">Clear</button>
 </div>
 <div id="area"><canvas id="ink"></canvas></div>
 <div id="menuBackdrop" hidden></div>

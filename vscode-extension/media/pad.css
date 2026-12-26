@@ -8,8 +8,16 @@ body { display: flex; flex-direction: column; }
 #bar { display: flex; gap: 8px; align-items: center; padding: 6px 8px;
   border-bottom: 1px solid var(--vscode-panel-border); flex: 0 0 auto; }
 button { background: var(--vscode-button-secondaryBackground, #555); color: var(--vscode-button-secondaryForeground, #fff);
-  border: none; padding: 8px 12px; border-radius: 2px; font: inherit; min-height: 36px; }
+  border: none; padding: 8px 12px; border-radius: 2px; font: inherit; min-height: 36px;
+  display: inline-flex; align-items: center; gap: 6px; }
+button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2;
+  stroke-linecap: round; stroke-linejoin: round; flex: 0 0 auto; }
 button.active { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+.seg { display: inline-flex; }
+.seg button { border-radius: 0; }
+.seg button:first-child { border-radius: 2px 0 0 2px; }
+.seg button:last-child { border-radius: 0 2px 2px 0; }
+.spacer { flex: 1 1 auto; }
 button:disabled { opacity: 0.4; }
 button.danger { color: var(--vscode-errorForeground, #f48771); }
 #area { flex: 1 1 auto; overflow: auto; position: relative; touch-action: none; }
