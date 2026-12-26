@@ -147,9 +147,6 @@ function resetState() {
 
 async function handleMessage(msg) {
     switch (msg.type) {
-        case 'ping':
-            post({ type: 'pong', id: msg.id });
-            return;
         case 'log':   // timings from the pad
             output.appendLine(`${new Date().toLocaleTimeString()}  ${msg.text}`);
             return;

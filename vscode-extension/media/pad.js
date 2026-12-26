@@ -474,25 +474,10 @@
         area.scrollTop = row === 0 ? 0 : TOP_MARGIN + row * LINE_HEIGHT;
     }
 
-    // ---- Ping test: 10 round trips pad -> extension -> pad, without the recognizer ----
-    let pingStart = {}, pingTimes = [];
-    document.getElementById('pingBtn').addEventListener('click', () => { pingTimes = []; sendPing(1); });
-    function sendPing(n) {
-        pingStart[n] = performance.now();
-        vscode.postMessage({ type: 'ping', id: n });
-    }
-
     // ---- Messages from the extension ----
     window.addEventListener('message', e => {
         const msg = e.data;
-        if (msg.type === 'pong') {
-            pingTimes.push(performance.now() - pingStart[msg.id]);
-            if (msg.id < 10) { sendPing(msg.id + 1); return; }
-            const mean = pingTimes.reduce((a, b) => a + b, 0) / pingTimes.length;
-            const sorted = [...pingTimes].sort((a, b) => a - b);
-            const text = `Ping x10: mean ${mean.toFixed(0)} ms, min ${sorted[0].toFixed(0)} ms, max ${sorted[9].toFixed(0)} ms`;
-            logLine(text);
-        } else if (msg.type === 'recognized') {
+        if (msg.type === 'recognized') {
             const p = pending[msg.id];
             if (!p) return;
             const total = performance.now() - p.sentAt;
