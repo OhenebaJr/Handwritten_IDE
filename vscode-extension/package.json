@@ -2,7 +2,7 @@
   "name": "handwritten-csharp",
   "displayName": "Handwritten C#",
   "description": "Write code with a stylus. Handwriting is recognized by the Windows ink recognizer, bundled with the extension, and written into the editor. Built and tested for C#.",
-  "version": "0.0.9",
+  "version": "0.0.10",
   "publisher": "oheneba",
   "license": "MIT",
   "repository": {
@@ -40,7 +40,38 @@
         "handwrittenCsharp.serverUrl": {
           "type": "string",
           "default": "",
-          "description": "Leave empty to use the recognizer bundled with the extension (Windows only). Set to the address of a Handwritten_IDE server (for example http://localhost:5000) to recognize there instead."
+          "description": "Leave empty to use the recognizer bundled with the extension (Windows only). Set to the address of a Handwritten_IDE server (for example http://localhost:5000) to recognize there instead.",
+          "order": 5
+        },
+        "handwrittenCsharp.recognitionDelay": {
+          "type": "number",
+          "default": 800,
+          "minimum": 200,
+          "maximum": 3000,
+          "order": 1,
+          "markdownDescription": "Pause in milliseconds after you lift the pen before the changed rows are recognized. Shorter feels faster; longer lets you write a whole line before it is recognized."
+        },
+        "handwrittenCsharp.rowHeight": {
+          "type": "number",
+          "default": 35,
+          "minimum": 25,
+          "maximum": 70,
+          "order": 2,
+          "markdownDescription": "Height of a writing row in pixels. Applies when the writing pad is opened. Files with saved handwriting keep the row height they were written with."
+        },
+        "handwrittenCsharp.inkWidth": {
+          "type": "number",
+          "default": 2,
+          "minimum": 1,
+          "maximum": 6,
+          "order": 3,
+          "markdownDescription": "Thickness of the ink in pixels."
+        },
+        "handwrittenCsharp.fingerWriting": {
+          "type": "boolean",
+          "default": false,
+          "order": 4,
+          "markdownDescription": "Also write with a finger, for devices without a stylus. One finger writes and two fingers scroll the pad. When off, only a stylus writes and a finger scrolls."
         }
       }
     },

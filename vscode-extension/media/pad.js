@@ -7,13 +7,16 @@
     const vscode = acquireVsCodeApi();
 
     // ---- Tunable constants (same values as the web app) ----
-    const LINE_HEIGHT = 35;          // px per ruled row
+    let LINE_HEIGHT = 35;            // px per ruled row (setting handwrittenCsharp.rowHeight, fixed once the pad opens)
     const TOP_MARGIN = 10;           // px above the first row
     const GUTTER_WIDTH = 44;         // px for the row numbers; strokes starting here are ignored
     const INITIAL_ROWS = 20;
     const MIN_EMPTY_ROWS = 10;       // keep at least this many empty rows below the last used row
-    const ALLOWED_TYPES = ['pen'];
-    const RECOGNIZE_DELAY_MS = 800;  // pause after the last pen-up before recognition runs
+    let RECOGNIZE_DELAY_MS = 800;    // pause after the last pen-up before recognition runs (setting)
+    let inkWidth = 2;                // px (setting)
+    let fingerWriting = false;       // setting: a finger writes too, two fingers scroll
+    const touches = new Set();       // fingers on the pad right now
+    function writerTypes() { return fingerWriting ? ['pen', 'touch'] : ['pen']; }
     const RIGHT_PADDING = 200;       // px of empty space kept right of the rightmost stroke
     const TAP_SLOP = 10;             // px a tap on a row number may move
     const TAP_MAX_MS = 500;          // longest press that still counts as a tap
@@ -153,7 +156,7 @@
         ctx.setLineDash([]);
 
         ctx.strokeStyle = themeColor('--vscode-editor-foreground', '#ddd');
-        ctx.lineWidth = 2;
+        ctx.lineWidth = inkWidth;
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
         for (const s of strokes) drawStroke(s);
@@ -260,22 +263,25 @@
     canvas.addEventListener('pointerdown', e => {
         const p = pos(e);
         // pen or finger on a row number: a short tap opens the row menu
-        if (p.x < GUTTER_WIDTH && (e.pointerType === 'touch' || ALLOWED_TYPES.includes(e.pointerType))) {
+        if (e.pointerType === 'touch') touches.add(e.pointerId);
+        if (p.x < GUTTER_WIDTH && (e.pointerType === 'touch' || e.pointerType === 'pen')) {
             canvas.setPointerCapture(e.pointerId);
             gutterTap = { id: e.pointerId, row: rowOfY(p.y), x: e.clientX, y: e.clientY, t: e.timeStamp };
             if (e.pointerType === 'touch') touchScroll = { id: e.pointerId, x: e.clientX, y: e.clientY };
             return;
         }
-        if (e.pointerType === 'touch') {
+        if (e.pointerType === 'touch' && (!fingerWriting || touches.size > 1)) {
+            // a finger scrolls; with finger writing on, a second finger turns the touch into a scroll
+            if (fingerWriting) cancelFingerInk();
             canvas.setPointerCapture(e.pointerId);
             touchScroll = { id: e.pointerId, x: e.clientX, y: e.clientY };
             return;
         }
-        if (!ALLOWED_TYPES.includes(e.pointerType)) return;
+        if (!writerTypes().includes(e.pointerType)) return;
         e.preventDefault();
         canvas.setPointerCapture(e.pointerId);
         if (eraserMode) {
-            erasing = { id: e.pointerId, removed: eraseAt(p.x, p.y) };
+            erasing = { id: e.pointerId, touch: e.pointerType === 'touch', removed: eraseAt(p.x, p.y) };
             if (erasing.removed.length) redraw();
             return;
         }
@@ -312,7 +318,18 @@
         }
     });
 
+    // The first finger of a two-finger scroll started a stroke or an eraser swipe: undo that
+    function cancelFingerInk() {
+        if (current && current.pointerType === 'touch') { current = null; redraw(); }
+        if (erasing && erasing.touch) {
+            strokes.push(...erasing.removed);
+            erasing = null;
+            redraw();
+        }
+    }
+
     function endPointer(e) {
+        touches.delete(e.pointerId);
         if (gutterTap && e.pointerId === gutterTap.id) {
             const g = gutterTap;
             gutterTap = null;
@@ -596,6 +613,8 @@
             // the extension shows the error as a notification
         } else if (msg.type === 'editorScroll') {
             scrollToRow(msg.topLine);
+        } else if (msg.type === 'settings') {
+            applySettings(msg);
         } else if (msg.type === 'load') {
             loadSaved(msg.strokes, msg.indent);
         } else if (msg.type === 'remap') {
@@ -622,6 +641,16 @@
         if (now - lastTouchEnd < 350) e.preventDefault();
         lastTouchEnd = now;
     }, { passive: false });
+
+    // ---- Settings from the extension ----
+    function applySettings(st) {
+        if (st.recognitionDelay > 0) RECOGNIZE_DELAY_MS = st.recognitionDelay;
+        if (st.inkWidth > 0) inkWidth = st.inkWidth;
+        fingerWriting = !!st.fingerWriting;
+        // the row height only changes while the pad is still empty (when it opens)
+        if (st.lineHeight > 0 && st.lineHeight !== LINE_HEIGHT && strokes.length === 0) LINE_HEIGHT = st.lineHeight;
+        resize();
+    }
 
     // ---- Saved handwriting (the extension reads it from <file>.ink.json) ----
     function loadSaved(saved, indent) {

@@ -49,7 +49,7 @@ const rowWords = {};           // row -> [{ candidates, x, y, width, height, che
 const rowIndent = {};          // row -> indent steps (mirrors the pad)
 const rowOverride = {};        // row -> whole line typed in the editor; replaces the recognized text
 const rowStrokes = {};         // row -> the row's strokes, as last sent for recognition (for saving)
-let padLayout = { lineHeight: 35, topMargin: 10, gutterWidth: 44, indentWidth: 40 };   // sent by the pad
+let padLayout = { lineHeight: 35, topMargin: 10, gutterWidth: 44, indentWidth: 40 };   // sent by the pad; lineHeight set on open
 let inkUri = null;             // where the handwriting is saved; null = not saved (damaged file)
 let saveTimer = null;
 let pendingLoad = null;        // saved handwriting to send to the pad once it is ready
@@ -89,6 +89,7 @@ function activate(context) {
         vscode.window.onDidChangeTextEditorSelection(e => onSelection(e)),
         vscode.window.onDidChangeVisibleTextEditors(() => applyDecorations()),
         vscode.workspace.onDidChangeTextDocument(e => onDocumentChange(e)),
+        vscode.workspace.onDidChangeConfiguration(e => onSettingsChange(e)),
         // the language extension (for C#: the C# extension) finished checking the file
         vscode.languages.onDidChangeDiagnostics(e => {
             if (targetUri && e.uris.some(u => u.toString() === targetUri.toString())) scheduleValidate();
@@ -156,7 +157,7 @@ async function handleMessage(msg) {
             output.appendLine(`${new Date().toLocaleTimeString()}  ${msg.text}`);
             return;
         case 'ready':
-            if (msg.layout) padLayout = msg.layout;
+            if (msg.layout) padLayout = { ...msg.layout };
             await sendSavedInk();
             return;
         case 'recognize':
@@ -625,7 +626,7 @@ async function loadInk(doc) {
         const line = r < doc.lineCount ? doc.lineAt(r).text : '';
         if (rowOverride[r] === undefined && line !== lineFor(r)) rowOverride[r] = line;
     }
-    return { strokes: saved.strokes, indent: saved.indent || {} };
+    return { strokes: saved.strokes, indent: saved.indent || {}, layout: saved.layout || null };
 }
 
 function inkProblem(p) {
@@ -642,8 +643,42 @@ function inkProblem(p) {
 async function sendSavedInk() {
     const loaded = pendingLoad ? await pendingLoad : null;
     pendingLoad = null;
+    // saved handwriting keeps the row height it was written with; new handwriting uses the setting
+    const savedHeight = loaded && loaded.layout && Number(loaded.layout.lineHeight);
+    padLayout.lineHeight = savedHeight > 0 ? savedHeight : numberSetting('rowHeight', 35, 25, 70);
+    post({ type: 'settings', ...padSettings(), lineHeight: padLayout.lineHeight });
     if (loaded && loaded.strokes.length) post({ type: 'load', strokes: loaded.strokes, indent: loaded.indent });
     refreshMarks();
+}
+
+// ---- Settings ----
+function setting(name, fallback) {
+    const v = vscode.workspace.getConfiguration('handwrittenCsharp').get(name);
+    return v === undefined || v === null ? fallback : v;
+}
+
+// The settings the pad uses while writing (row height is sent only when the pad opens)
+// A number setting within its limits; a wrong value in settings.json falls back to the default
+function numberSetting(name, fallback, min, max) {
+    const v = Number(setting(name, fallback));
+    return Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
+}
+
+function padSettings() {
+    return {
+        recognitionDelay: numberSetting('recognitionDelay', 800, 200, 3000),
+        inkWidth: numberSetting('inkWidth', 2, 1, 6),
+        fingerWriting: setting('fingerWriting', false) === true
+    };
+}
+
+function onSettingsChange(e) {
+    if (!panel || !e.affectsConfiguration('handwrittenCsharp')) return;
+    post({ type: 'settings', ...padSettings() });
+    if (e.affectsConfiguration('handwrittenCsharp.rowHeight')) {
+        vscode.window.showInformationMessage('The new row height applies when the writing pad is opened again. '
+            + 'Files with saved handwriting keep the row height they were written with.');
+    }
 }
 
 // ---- Alternatives list ----
