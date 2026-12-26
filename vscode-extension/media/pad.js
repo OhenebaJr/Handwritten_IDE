@@ -176,18 +176,59 @@
         return false;
     }
 
+    // Removes the strokes under the pen tip and returns them
     function eraseAt(x, y) {
-        let removed = false;
+        const removed = [];
         for (let i = strokes.length - 1; i >= 0; i--) {
             if (strokeTouched(strokes[i], x, y)) {
                 dirtyRows.add(strokes[i].row);
                 addDirtyRegion(strokes[i]);
-                strokes.splice(i, 1);
-                removed = true;
+                removed.push(strokes.splice(i, 1)[0]);
             }
         }
         return removed;
     }
+
+    // ---- Undo: the last stroke written or the last eraser swipe ----
+    // Row changes (insert, delete, indent, lines added or removed in the editor) and Clear empty
+    // the list, because the strokes it holds would no longer be in the right place.
+    const MAX_UNDO = 200;
+    const undoStack = [];
+    const undoBtn = document.getElementById('undoBtn');
+
+    function pushUndo(action) {
+        undoStack.push(action);
+        if (undoStack.length > MAX_UNDO) undoStack.shift();
+        undoBtn.disabled = false;
+    }
+
+    function clearUndo() {
+        undoStack.length = 0;
+        undoBtn.disabled = true;
+    }
+
+    function undo() {
+        const action = undoStack.pop();
+        undoBtn.disabled = undoStack.length === 0;
+        if (!action) return;
+        if (action.type === 'add') {
+            const i = strokes.indexOf(action.stroke);
+            if (i < 0) return;
+            strokes.splice(i, 1);
+            dirtyRows.add(action.stroke.row);
+            addDirtyRegion(action.stroke);
+        } else {   // 'erase': put the erased strokes back
+            for (const st of action.strokes) {
+                strokes.push(st);
+                dirtyRows.add(st.row);
+                addDirtyRegion(st);
+            }
+        }
+        fitRows();
+        resize();
+        scheduleRecognition();
+    }
+    undoBtn.addEventListener('click', undo);
 
     // Pen and Eraser work as a two-button switch: exactly one is active
     function setEraserMode(on) {
@@ -219,8 +260,8 @@
         e.preventDefault();
         canvas.setPointerCapture(e.pointerId);
         if (eraserMode) {
-            erasing = { id: e.pointerId, changed: eraseAt(p.x, p.y) };
-            if (erasing.changed) redraw();
+            erasing = { id: e.pointerId, removed: eraseAt(p.x, p.y) };
+            if (erasing.removed.length) redraw();
             return;
         }
         if (p.x < writeStartX(rowOfY(p.y))) return;
@@ -239,8 +280,12 @@
         const list = events.length ? events : [e];
         if (erasing && e.pointerId === erasing.id) {
             let removed = false;
-            for (const ev of list) { const p = pos(ev); if (eraseAt(p.x, p.y)) removed = true; }
-            if (removed) { erasing.changed = true; redraw(); }
+            for (const ev of list) {
+                const p = pos(ev);
+                const r = eraseAt(p.x, p.y);
+                if (r.length) { erasing.removed.push(...r); removed = true; }
+            }
+            if (removed) redraw();
             return;
         }
         if (!current) return;
@@ -265,9 +310,12 @@
         }
         if (touchScroll && e.pointerId === touchScroll.id) { touchScroll = null; return; }
         if (erasing && e.pointerId === erasing.id) {
-            const changed = erasing.changed;
+            const removed = erasing.removed;
             erasing = null;
-            if (changed) scheduleRecognition();
+            if (removed.length) {
+                pushUndo({ type: 'erase', strokes: removed });
+                scheduleRecognition();
+            }
             return;
         }
         if (!current) return;
@@ -276,6 +324,7 @@
             strokes.push(current);
             dirtyRows.add(current.row);
             addDirtyRegion(current);
+            pushUndo({ type: 'add', stroke: current });
             let maxX = 0;
             for (const p of current.points) if (p.x > maxX) maxX = p.x;
             if (maxX + RIGHT_PADDING > canvasWidth()) contentWidth = maxX + RIGHT_PADDING;
@@ -343,6 +392,7 @@
     function changeIndent(r, steps) {
         const level = (rowIndent[r] || 0) + steps;
         if (level < 0) return;
+        clearUndo();
         const dx = steps * INDENT_WIDTH;
         let maxX = 0;
         for (const s of strokes) {
@@ -360,6 +410,7 @@
 
     // Moves every per-row value through fn(oldRow) -> newRow or null (row removed)
     function remapRows(fn) {
+        clearUndo();
         for (let i = strokes.length - 1; i >= 0; i--) {
             const s = strokes[i];
             const nr = fn(s.row);
@@ -449,6 +500,7 @@
         const used = new Set(strokes.map(s => s.row));
         for (const k of Object.keys(rowIndent)) used.add(+k);
         strokes.length = 0;
+        clearUndo();
         dirtyRows.clear();
         dirtyRegions = [];
         for (const k of Object.keys(rowIndent)) delete rowIndent[k];
@@ -540,6 +592,7 @@
     // ---- Saved handwriting (the extension reads it from <file>.ink.json) ----
     function loadSaved(saved, indent) {
         strokes.length = 0;
+        clearUndo();
         let maxX = 0, maxId = 0;
         for (const s of saved) {
             strokes.push(s);
