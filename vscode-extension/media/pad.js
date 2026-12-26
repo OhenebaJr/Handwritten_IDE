@@ -496,7 +496,8 @@
     }
 
     // ---- Clear ----
-    document.getElementById('clearBtn').addEventListener('click', () => {
+    // Clear asks first, like Delete row, because it removes every row's handwriting and code
+    function clearAll() {
         const used = new Set(strokes.map(s => s.row));
         for (const k of Object.keys(rowIndent)) used.add(+k);
         strokes.length = 0;
@@ -508,6 +509,22 @@
         fitRows();
         resize();
         if (used.size) vscode.postMessage({ type: 'clear', rows: [...used] });
+    }
+
+    document.getElementById('clearBtn').addEventListener('click', e => {
+        if (strokes.length === 0 && Object.keys(rowIndent).length === 0) return;   // nothing to clear
+        menu.textContent = '';
+        const note = document.createElement('div');
+        note.className = 'note';
+        note.textContent = 'Clear all handwriting and its code?';
+        menu.appendChild(note);
+        addButton('Clear all', () => { closeMenu(); clearAll(); }, 'danger');
+        addButton('Cancel', closeMenu);
+        menu.hidden = false;
+        backdrop.hidden = false;
+        const b = e.currentTarget.getBoundingClientRect();
+        menu.style.left = Math.max(4, b.right - menu.offsetWidth) + 'px';
+        menu.style.top = (b.bottom + 4) + 'px';
     });
 
     // ---- Scroll sync (by row: pad row N at the top = editor line N at the top) ----
