@@ -27,7 +27,8 @@ const wordAnalysis = require('./lib/wordanalysis.js');
 const { BundledRecognizer } = require('./lib/recognizer.js');
 
 let bundled = null;            // the bundled recognition helper, started on first use
-let output = null;             // "Handwritten C#" output channel, for the helper's messages
+let output = null;             // "Handwritten C#" output channel: the helper's messages and the timings
+let lastErrorShown = '';       // the last recognition error shown as a notification
 
 const INDENT_SPACES = 4;       // spaces per indent step of the pad
 const SCROLL_ECHO_MS = 400;    // scroll events this soon after our own scroll are ignored
@@ -149,6 +150,9 @@ async function handleMessage(msg) {
         case 'ping':
             post({ type: 'pong', id: msg.id });
             return;
+        case 'log':   // timings from the pad
+            output.appendLine(`${new Date().toLocaleTimeString()}  ${msg.text}`);
+            return;
         case 'ready':
             if (msg.layout) padLayout = msg.layout;
             await sendSavedInk();
@@ -222,6 +226,7 @@ async function recognize(msg) {
             results = await recognizeStrokes(msg.strokes);
         }
         const serverMs = Date.now() - received;
+        lastErrorShown = '';   // working again: the next error is shown again
         const stale = msg.layoutVersion !== layoutVersion;
         if (!stale) {
             const regions = msg.regions || [];
@@ -250,7 +255,14 @@ async function recognize(msg) {
         post({ type: 'applied', id: msg.id, editMs: Date.now() - t0 });
         scheduleValidate();
     } catch (err) {
-        post({ type: 'error', id: msg.id, message: String(err && err.message || err), rows: msg.rows });
+        const message = String(err && err.message || err);
+        post({ type: 'error', id: msg.id, message, rows: msg.rows });
+        output.appendLine(`${new Date().toLocaleTimeString()}  Error: ${message}`);
+        // one notification per kind of error, not one for every row that fails the same way
+        if (message !== lastErrorShown) {
+            lastErrorShown = message;
+            vscode.window.showErrorMessage('Handwriting recognition failed: ' + message);
+        }
     }
 }
 

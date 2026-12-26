@@ -24,8 +24,6 @@
     const area = document.getElementById('area');
     const canvas = document.getElementById('ink');
     const ctx = canvas.getContext('2d');
-    const statusEl = document.getElementById('status');
-    const timingsEl = document.getElementById('timings');
     const eraserBtn = document.getElementById('eraserBtn');
     const menu = document.getElementById('rowMenu');
     const backdrop = document.getElementById('menuBackdrop');
@@ -329,15 +327,12 @@
         const msg = { type: 'recognize', id, strokes: sent, rows: sendRows, regions, layoutVersion };
         const bytes = JSON.stringify(sent).length;
         pending[id] = { sentAt: performance.now(), rows: sendRows, bytes, regions };
-        statusEl.textContent = 'Recognizing row ' + sendRows.map(r => r + 1).join(', ') + ' ...';
         vscode.postMessage(msg);
     }
 
+    // Timings go to the "Handwritten C#" output panel, not the pad
     function logLine(text) {
-        const div = document.createElement('div');
-        div.textContent = new Date().toLocaleTimeString() + '  ' + text;
-        timingsEl.prepend(div);
-        return div;
+        vscode.postMessage({ type: 'log', text });
     }
 
     // ---- Rows: indent, insert, delete ----
@@ -496,7 +491,6 @@
             const mean = pingTimes.reduce((a, b) => a + b, 0) / pingTimes.length;
             const sorted = [...pingTimes].sort((a, b) => a - b);
             const text = `Ping x10: mean ${mean.toFixed(0)} ms, min ${sorted[0].toFixed(0)} ms, max ${sorted[9].toFixed(0)} ms`;
-            statusEl.textContent = text;
             logLine(text);
         } else if (msg.type === 'recognized') {
             const p = pending[msg.id];
@@ -510,14 +504,13 @@
                 scheduleRecognition();
                 return;
             }
-            const text = msg.rows.filter(r => r.text).map(r => `${r.row + 1}: ${r.text}`).join(' | ');
-            statusEl.textContent = text || '(row cleared)';
-            p.line = logLine(`total ${total.toFixed(0)} ms (recognizer ${msg.serverMs} ms, tunnel ~${(total - msg.serverMs).toFixed(0)} ms, ${(p.bytes / 1024).toFixed(1)} kB)  ${text}`);
+            const text = msg.rows.map(r => `${r.row + 1}: ${r.text || '(empty)'}`).join(' | ');
+            p.timing = `total ${total.toFixed(0)} ms (recognizer ${msg.serverMs} ms, tunnel ~${(total - msg.serverMs).toFixed(0)} ms, ${(p.bytes / 1024).toFixed(1)} kB)  ${text}`;
         } else if (msg.type === 'applied') {
             const p = pending[msg.id];
             if (!p) return;
             delete pending[msg.id];
-            if (p.line) p.line.textContent += `  [editor +${msg.editMs} ms]`;
+            if (p.timing) logLine(`${p.timing}  [editor +${msg.editMs} ms]`);
         } else if (msg.type === 'error') {
             const p = pending[msg.id];
             delete pending[msg.id];
@@ -525,8 +518,7 @@
                 p.rows.forEach(r => dirtyRows.add(r));
                 dirtyRegions = dirtyRegions.concat(p.regions || []);
             }
-            statusEl.textContent = 'Error: ' + msg.message + ' (is the recognition server running?)';
-            logLine('Error: ' + msg.message);
+            // the extension shows the error as a notification
         } else if (msg.type === 'editorScroll') {
             scrollToRow(msg.topLine);
         } else if (msg.type === 'load') {
@@ -544,10 +536,7 @@
     ['selectstart', 'contextmenu', 'dblclick'].forEach(type =>
         area.addEventListener(type, e => e.preventDefault())
     );
-    document.addEventListener('selectstart', e => {
-        const el = e.target.nodeType === 1 ? e.target : e.target.parentElement;
-        if (!el || !el.closest('#timings')) e.preventDefault();
-    });
+    document.addEventListener('selectstart', e => e.preventDefault());
     // pinch-zoom gestures that start in the pad
     ['gesturestart', 'gesturechange'].forEach(type => document.addEventListener(type, e => e.preventDefault()));
     // the second tap of a quick double tap on the writing area (rapid pen taps, such as dots) would zoom the page;
@@ -574,7 +563,6 @@
         contentWidth = maxX + RIGHT_PADDING;
         fitRows();
         resize();
-        statusEl.textContent = `Opened the saved handwriting (${saved.length} strokes).`;
     }
 
     window.addEventListener('resize', resize);
