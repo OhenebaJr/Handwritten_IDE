@@ -103,9 +103,24 @@
         return v || fallback;
     }
 
+    // Rows changed but not recognized yet: waiting for the pause, or sent and not answered yet
+    function waitingRows() {
+        const set = new Set(dirtyRows);
+        for (const p of Object.values(pending)) if (!p.done) p.rows.forEach(r => set.add(r));
+        return set;
+    }
+
     function redraw() {
         const w = canvasWidth(), h = canvasHeight();
         ctx.clearRect(0, 0, w, h);
+        // rows waiting for recognition get a light tint, so it is visible that something is happening
+        const waiting = waitingRows();
+        if (waiting.size) {
+            ctx.fillStyle = themeColor('--vscode-focusBorder', '#3794ff');
+            ctx.globalAlpha = 0.10;
+            for (const r of waiting) ctx.fillRect(GUTTER_WIDTH, TOP_MARGIN + r * LINE_HEIGHT, w - GUTTER_WIDTH, LINE_HEIGHT);
+            ctx.globalAlpha = 1;
+        }
         const ruleColor = themeColor('--vscode-editorLineNumber-foreground', '#999');
         ctx.lineWidth = 1;
         ctx.setLineDash([]);
@@ -562,6 +577,8 @@
                 scheduleRecognition();
                 return;
             }
+            p.done = true;   // the text is in; the editor write follows
+            redraw();
             const text = msg.rows.map(r => `${r.row + 1}: ${r.text || '(empty)'}`).join(' | ');
             p.timing = `total ${total.toFixed(0)} ms (recognizer ${msg.serverMs} ms, tunnel ~${(total - msg.serverMs).toFixed(0)} ms, ${(p.bytes / 1024).toFixed(1)} kB)  ${text}`;
         } else if (msg.type === 'applied') {
