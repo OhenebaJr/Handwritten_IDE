@@ -207,7 +207,16 @@ function serverUrl() {
 // The bundled helper or the server; both return the rows of /api/recognize
 async function recognizeStrokes(strokes) {
     const url = serverUrl();
-    if (!url) return bundled.recognize(strokes);
+    if (!url) {
+        try {
+            return await bundled.recognize(strokes);
+        } catch (err) {
+            // the helper stopped or hung: it is started again, so try this row once more
+            if (bundled.problem()) throw err;
+            logEvent(`Retrying after: ${err.message}`);
+            return bundled.recognize(strokes);
+        }
+    }
     const res = await fetch(url + '/api/recognize', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

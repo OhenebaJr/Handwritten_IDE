@@ -90,8 +90,11 @@ class BundledRecognizer {
         const id = this.nextId++;
         return new Promise((resolve, reject) => {
             const timer = setTimeout(() => {
+                // A helper that stops answering is stuck (seen once in testing, before it crashed):
+                // stop it, so the next request starts a fresh one instead of waiting on it too
                 this.pending.delete(id);
                 reject(new Error('The recognition helper did not answer in time.'));
+                this.restart('The recognition helper did not answer in time and was restarted.');
             }, REQUEST_TIMEOUT_MS);
             this.pending.set(id, { resolve, reject, timer });
             this.proc.stdin.write(JSON.stringify({ id, cmd, ...body }) + '\n');
@@ -99,6 +102,13 @@ class BundledRecognizer {
     }
 
     recognize(strokes) { return this.send('recognize', { strokes }); }
+
+    // Stops the helper; everything still waiting fails and the next request starts a new one
+    restart(reason) {
+        const proc = this.proc;
+        this.stopped(new Error(reason));
+        if (proc) { proc.removeAllListeners('exit'); proc.kill(); }
+    }
 
     dispose() {
         if (this.proc) { this.proc.kill(); }
