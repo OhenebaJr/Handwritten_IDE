@@ -12,8 +12,13 @@ const RULES = {
     dash: 'a "-" between a class and its member is a "."',
     operator: 'a two-character operator was read as two words',
     casing: 'the capital letters of a C# or .NET name',
-    alternative: 'another reading of the word is a known C# word'
+    alternative: 'another reading of the word is a known C# word',
+    intStart: 'a statement cannot start with "in"; it was "int"',
+    declarationColon: 'a ":" after a new variable\'s name is an "="'
 };
+
+// Types that start a variable declaration ("int rest = ...")
+const DECLARATION_TYPES = new Set('int double string bool char long float decimal var short byte object'.split(' '));
 
 // Two-character operators that are never valid when split: "a = = b", "x & & y", "b > = 0".
 // (++ and -- are left out: "a + +b" and "a - -b" are valid C#.)
@@ -110,9 +115,42 @@ function fixSplitOperators(words, fixes) {
     }
 }
 
+// "in b = a*2+3;" -> "int b = ...": a row cannot start with the keyword "in" (it is only used
+// inside foreach), so when "int" is one of the readings it is the right one
+function fixInAtStart(words, fixes) {
+    const w = words[0];
+    if (!w || w.checked || !/^in(?![A-Za-z0-9_])/.test(w.candidates[0])) return;
+    const wanted = 'int' + w.candidates[0].slice(2);
+    if (!w.candidates.includes(wanted)) return;
+    const f = setTop(w, wanted, 'intStart');
+    if (f) fixes.push(f);
+}
+
+// "int rest: 5% 3;" -> "int rest= 5% 3;": in a declaration, a ":" right after the new name is an "="
+function fixDeclarationColon(words, fixes) {
+    for (let i = 1; i < words.length; i++) {
+        const w = words[i];
+        if (w.checked || !DECLARATION_TYPES.has(words[i - 1].candidates[0])) continue;
+        const m = /^([A-Za-z_][A-Za-z0-9_]*):(?!:)(.*)$/.exec(w.candidates[0]);
+        if (m) {
+            const f = setTop(w, `${m[1]}=${m[2]}`, 'declarationColon');
+            if (f) fixes.push(f);
+            continue;
+        }
+        // the name and the ":" as separate words: "int" "rest" ":" "5"
+        const colon = words[i + 1];
+        if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(w.candidates[0]) && colon && !colon.checked && /^:(?!:)/.test(colon.candidates[0])) {
+            const f = setTop(colon, '=' + colon.candidates[0].slice(1), 'declarationColon');
+            if (f) fixes.push(f);
+        }
+    }
+}
+
 // The rules that only need the row's own words. Returns [{ from, to, rule }]
 function fixRow(words) {
     const fixes = [];
+    fixInAtStart(words, fixes);
+    fixDeclarationColon(words, fixes);
     fixComments(words, fixes);
     fixDashes(words, fixes);
     fixSplitOperators(words, fixes);
@@ -127,7 +165,8 @@ function replaceName(text, name, replacement) {
 
 function knownWords(text) {
     const outsideStrings = text.replace(/"(?:[^"\\]|\\.)*"?/g, ' ');
-    return new Set((outsideStrings.match(/[A-Za-z_][A-Za-z0-9_]*/g) || []).filter(isKnown));
+    // "in" is left out: as a reading it is nearly always a misread "int" (it -> in, Cint -> (in+)
+    return new Set((outsideStrings.match(/[A-Za-z_][A-Za-z0-9_]*/g) || []).filter(n => n !== 'in' && isKnown(n)));
 }
 
 // Does the other reading bring in a known C# word that the current reading does not have
