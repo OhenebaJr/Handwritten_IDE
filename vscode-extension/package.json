@@ -2,7 +2,7 @@
   "name": "handwritten-csharp",
   "displayName": "Handwritten C#",
   "description": "Write code with a stylus. Handwriting is recognized by the Windows ink recognizer, bundled with the extension, and written into the editor. Built and tested for C#.",
-  "version": "0.0.10",
+  "version": "0.0.11",
   "publisher": "oheneba",
   "license": "MIT",
   "repository": {
@@ -72,6 +72,12 @@
           "default": false,
           "order": 4,
           "markdownDescription": "Also write with a finger, for devices without a stylus. One finger writes and two fingers scroll the pad. When off, only a stylus writes and a finger scrolls."
+        },
+        "handwrittenCsharp.testLog": {
+          "type": "boolean",
+          "default": false,
+          "order": 6,
+          "markdownDescription": "Also write the log of the **Handwritten C#** output panel to `<file>.log.txt` next to the code file: every recognized row with all the readings of each word, every highlight, correction and typed row, and the timings. For test sessions."
         }
       }
     },

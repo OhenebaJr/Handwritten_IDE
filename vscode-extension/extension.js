@@ -30,6 +30,17 @@ let bundled = null;            // the bundled recognition helper, started on fir
 let output = null;             // "Handwritten C#" output channel: the helper's messages and the timings
 let lastErrorShown = '';       // the last recognition error shown as a notification
 
+// ---- Test log ----
+// Every recognition (all readings of every word), correction, typed row and highlight goes to the
+// "Handwritten C#" output panel, and with the setting handwrittenCsharp.testLog also to
+// <file>.log.txt next to the code file, so test sessions can be analysed afterwards.
+let logUri = null;
+let logLines = [];             // lines written in this session
+let logBefore = null;          // what the log file held before this session (read on first write)
+let logTimer = null;
+const typedTimers = {};        // row -> timer: a typed row is logged once typing stops
+let loggedMarks = new Set();   // highlights already logged, so each is logged once
+
 const INDENT_SPACES = 4;       // spaces per indent step of the pad
 const SCROLL_ECHO_MS = 400;    // scroll events this soon after our own scroll are ignored
 const REFRESH_DELAY_MS = 300;
@@ -138,6 +149,7 @@ function openPad(context) {
     }, null, context.subscriptions);
     inkUri = targetUri.with({ path: targetUri.path + '.ink.json' });
     pendingLoad = loadInk(editor.document);   // read while the pad page loads
+    startLog();
     warmUpRecognizer();
     panel.webview.html = padHtml(panel.webview, context);
 }
@@ -154,7 +166,7 @@ function resetState() {
 async function handleMessage(msg) {
     switch (msg.type) {
         case 'log':   // timings from the pad
-            output.appendLine(`${new Date().toLocaleTimeString()}  ${msg.text}`);
+            logEvent(msg.text);
             return;
         case 'ready':
             if (msg.layout) padLayout = { ...msg.layout };
@@ -211,7 +223,7 @@ async function warmUpRecognizer() {
     if (serverUrl()) return;
     try {
         const installed = await bundled.start();
-        output.appendLine('Handwriting recognizers: ' + (installed.join(', ') || '(none)'));
+        logEvent('Handwriting recognizers: ' + (installed.join(', ') || '(none)'));
         if (installed.length === 0) {
             vscode.window.showWarningMessage('Windows has no handwriting recognizer installed. Add one in Settings > '
                 + 'Time & language > Language & region: open the options of a language (for example English) and install Handwriting.');
@@ -246,6 +258,7 @@ async function recognize(msg) {
                 carryOverCorrections(old, rowWords[r], regions.filter(g => g.row === r));
                 rowText[r] = textFromWords(r);
             }
+            for (const r of msg.rows) logEvent(`row ${r + 1} recognized: ${describeRow(r)}`);
         }
         // Reply before the editor edit, so the pad's timing is not held up by it
         post({
@@ -260,7 +273,7 @@ async function recognize(msg) {
     } catch (err) {
         const message = String(err && err.message || err);
         post({ type: 'error', id: msg.id, message, rows: msg.rows });
-        output.appendLine(`${new Date().toLocaleTimeString()}  Error: ${message}`);
+        logEvent(`Error: ${message}`);
         // one notification per kind of error, not one for every row that fails the same way
         if (message !== lastErrorShown) {
             lastErrorShown = message;
@@ -457,6 +470,7 @@ function onDocumentChange(e) {
         if (text === lineFor(r)) continue;
         if (text.trim() === '' && !rowText[r]) { delete rowOverride[r]; continue; }
         rowOverride[r] = text;
+        logTypedLater(r);
     }
     scheduleValidate();
 }
@@ -543,6 +557,7 @@ async function refreshMarks() {
         });
     }
     applyDecorations();
+    logNewMarks();
 }
 
 function classify(info) {
@@ -651,6 +666,72 @@ async function sendSavedInk() {
     refreshMarks();
 }
 
+// ---- Test log ----
+function startLog() {
+    clearTimeout(logTimer);
+    logUri = targetUri.with({ path: targetUri.path + '.log.txt' });
+    logLines = [];
+    logBefore = null;
+    loggedMarks = new Set();
+    const source = serverUrl() ? `server ${serverUrl()}` : 'bundled recognizer';
+    logEvent(`=== ${new Date().toISOString()}  ${path.basename(targetUri.path)}  (${source}) ===`);
+}
+
+function logEvent(text) {
+    const line = `${new Date().toLocaleTimeString()}  ${text}`;
+    output.appendLine(line);
+    if (!setting('testLog', false) || !logUri) return;
+    logLines.push(line);
+    clearTimeout(logTimer);
+    logTimer = setTimeout(writeLog, 1000);
+}
+
+async function writeLog() {
+    const uri = logUri;
+    if (!uri || logLines.length === 0) return;
+    if (logBefore === null) {
+        try { logBefore = Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('utf8'); } catch { logBefore = ''; }
+    }
+    const text = logBefore + logLines.join('\n') + '\n';
+    await vscode.workspace.fs.writeFile(uri, Buffer.from(text, 'utf8')).then(undefined, err =>
+        output.appendLine('Writing the test log failed: ' + (err.message || err)));
+}
+
+// "int x = 1;"  words: int | x | = [- | ≡] | 1 [l | I] | ;
+function describeRow(r) {
+    const words = rowWords[r] || [];
+    if (!words.length) return '(empty)';
+    const parts = words.map(w => {
+        const others = w.candidates.slice(1);
+        const kept = w.checked ? ' (earlier correction kept)' : '';
+        return others.length ? `${w.candidates[0]} [${others.join(' | ')}]${kept}` : w.candidates[0] + kept;
+    });
+    return `"${rowText[r]}"  words: ${parts.join('  |  ')}`;
+}
+
+// A typed row is logged 2 s after the last change to it, with its final text
+function logTypedLater(r) {
+    clearTimeout(typedTimers[r]);
+    typedTimers[r] = setTimeout(() => {
+        delete typedTimers[r];
+        if (rowOverride[r] !== undefined) logEvent(`row ${r + 1} typed: "${rowOverride[r]}"`);
+    }, 2000);
+}
+
+// Logs each highlight once, with why the word is uncertain
+function logNewMarks() {
+    for (const m of marks) {
+        const why = [
+            ...m.errors.map(d => `error ${[d.source, d.id].filter(Boolean).join(' ')}`),
+            ...(m.unknownNames.length ? [`unknown name ${m.unknownNames.join(', ')}`] : [])
+        ].join(', ');
+        const key = `${m.row}:${m.index}:${m.candidates[0]}:${why}`;
+        if (loggedMarks.has(key)) continue;
+        loggedMarks.add(key);
+        logEvent(`row ${m.row + 1} highlighted: "${m.candidates[0]}" (${why})`);
+    }
+}
+
 // ---- Settings ----
 function setting(name, fallback) {
     const v = vscode.workspace.getConfiguration('handwrittenCsharp').get(name);
@@ -734,6 +815,7 @@ async function chooseCandidate(row, index, k) {
     w.candidates.unshift(chosen);
     w.checked = true;
     w.method = 'candidate';
+    logEvent(`row ${row + 1} corrected: "${w.original}" -> "${chosen}" (alternative ${k + 1} of ${w.candidates.length})`);
     rowText[row] = textFromWords(row);
     await writeLines([{ row, text: lineFor(row) }]);
     scheduleValidate();
@@ -746,6 +828,7 @@ async function keepWord(row, index) {
     if (w.original === undefined) w.original = w.candidates[0];
     w.checked = true;
     w.method = 'kept';
+    logEvent(`row ${row + 1} kept as written: "${w.candidates[0]}"`);
     scheduleValidate();
 }
 
