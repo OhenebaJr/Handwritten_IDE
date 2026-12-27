@@ -548,6 +548,7 @@ async function refreshMarks() {
     const data = await analysisData();
     const errors = fileErrors();
     const analysis = isCSharp ? wordAnalysis.analyse(data, errors, INDENT_SPACES) : analysePlain(data, errors);
+    ignoreUnfinishedRowErrors(analysis);
     marks = [];
     for (const key of Object.keys(analysis.rows)) {
         const row = Number(key);
@@ -567,6 +568,19 @@ async function refreshMarks() {
     }
     applyDecorations();
     logNewMarks();
+}
+
+// Errors that mean "this row (or block) is not finished yet": ; ) } expected, expression expected,
+// identifier expected. On the last word of a row they come from writing, not from a misread word,
+// so they do not make that word uncertain. VS Code still shows them as usual.
+const UNFINISHED_ROW_ERRORS = new Set(['CS1002', 'CS1026', 'CS1513', 'CS1733', 'CS1001']);
+
+function ignoreUnfinishedRowErrors(analysis) {
+    for (const key of Object.keys(analysis.rows)) {
+        const infos = analysis.rows[key];
+        const last = infos[infos.length - 1];
+        if (last) last.roslyn = last.roslyn.filter(d => !UNFINISHED_ROW_ERRORS.has(d.id));
+    }
 }
 
 function classify(info) {
