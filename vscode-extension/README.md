@@ -17,7 +17,6 @@ Setting `handwrittenCsharp.serverUrl` changes the server address (default `http:
 ## Writing pad
 - Pen writes, finger scrolls. **Eraser** removes whole strokes.
 - Tap a row number for: insert row above/below, add/remove indentation (1 step = 4 spaces), delete row.
-- Scrolling the pad scrolls the editor to the same line, and the other way round.
 - The log at the bottom shows, per recognition: total time, server time, tunnel time, request size and the time to write into the editor.
 
 

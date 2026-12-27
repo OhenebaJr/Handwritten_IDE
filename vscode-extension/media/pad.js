@@ -9,7 +9,7 @@
     // ---- Tunable constants (same values as the web app) ----
     let LINE_HEIGHT = 35;            // px per ruled row (setting handwrittenCsharp.rowHeight, fixed once the pad opens)
     const TOP_MARGIN = 10;           // px above the first row
-    const GUTTER_WIDTH = 44;         // px for the row numbers; strokes starting here are ignored
+    const GUTTER_WIDTH = 44;         // px for the row numbers; fixed at the left edge, strokes cannot start on it
     const INITIAL_ROWS = 20;
     const MIN_EMPTY_ROWS = 10;       // keep at least this many empty rows below the last used row
     let RECOGNIZE_DELAY_MS = 800;    // pause after the last pen-up before recognition runs (setting)
@@ -53,6 +53,10 @@
     function canvasHeight() { return TOP_MARGIN + rows * LINE_HEIGHT; }
     function canvasWidth() { return Math.max(area.clientWidth, contentWidth); }
     function writeStartX(row) { return GUTTER_WIDTH + (rowIndent[row] || 0) * INDENT_WIDTH; }
+    // The gutter stays at the left edge of the pad when it is scrolled sideways, so in canvas
+    // coordinates it starts at the horizontal scroll position
+    function gutterLeft() { return area.scrollLeft; }
+    function onGutter(x) { return x < gutterLeft() + GUTTER_WIDTH; }
 
     function lastUsedRow() {
         let last = -1;
@@ -113,14 +117,6 @@
     function redraw() {
         const w = canvasWidth(), h = canvasHeight();
         ctx.clearRect(0, 0, w, h);
-        // rows waiting for recognition get a light tint, so it is visible that something is happening
-        const waiting = waitingRows();
-        if (waiting.size) {
-            ctx.fillStyle = themeColor('--vscode-focusBorder', '#3794ff');
-            ctx.globalAlpha = 0.10;
-            for (const r of waiting) ctx.fillRect(GUTTER_WIDTH, TOP_MARGIN + r * LINE_HEIGHT, w - GUTTER_WIDTH, LINE_HEIGHT);
-            ctx.globalAlpha = 1;
-        }
         const ruleColor = themeColor('--vscode-editorLineNumber-foreground', '#999');
         ctx.lineWidth = 1;
         ctx.setLineDash([]);
@@ -129,14 +125,12 @@
         ctx.font = '13px sans-serif';
         ctx.textAlign = 'right';
         ctx.textBaseline = 'middle';
+        ctx.globalAlpha = 0.35;
         for (let r = 0; r < rows; r++) {
             const y = TOP_MARGIN + (r + 1) * LINE_HEIGHT;
-            ctx.globalAlpha = 0.35;
             ctx.beginPath(); ctx.moveTo(GUTTER_WIDTH, y); ctx.lineTo(w, y); ctx.stroke();
-            ctx.globalAlpha = 1;
-            ctx.fillText(String(r + 1), GUTTER_WIDTH - 8, y - LINE_HEIGHT / 2);
         }
-        ctx.beginPath(); ctx.moveTo(GUTTER_WIDTH, 0); ctx.lineTo(GUTTER_WIDTH, h); ctx.stroke();
+        ctx.globalAlpha = 1;
 
         // dashed "start writing here" line on indented rows
         ctx.strokeStyle = themeColor('--vscode-focusBorder', '#3794ff');
@@ -152,13 +146,57 @@
         }
         ctx.setLineDash([]);
 
+        setInkStyle();
+        for (const s of strokes) drawStroke(s);
+        if (current) drawStroke(current);
+        drawGutter(h);
+        setInkStyle();   // the stroke being written is drawn piece by piece with the current style
+    }
+
+    function setInkStyle() {
         ctx.strokeStyle = themeColor('--vscode-editor-foreground', '#ddd');
         ctx.lineWidth = inkWidth;
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
-        for (const s of strokes) drawStroke(s);
-        if (current) drawStroke(current);
+        ctx.setLineDash([]);
     }
+
+    // Row numbers on an opaque strip at the left edge (handwriting scrolled sideways goes under it).
+    // A row waiting for recognition gets a coloured bar and a coloured row number.
+    function drawGutter(h) {
+        const gx = gutterLeft();
+        const accent = themeColor('--vscode-focusBorder', '#3794ff');
+        const ruleColor = themeColor('--vscode-editorLineNumber-foreground', '#999');
+        const waiting = waitingRows();
+        ctx.fillStyle = themeColor('--vscode-editor-background', '#1e1e1e');
+        ctx.fillRect(gx, 0, GUTTER_WIDTH, h);
+        ctx.font = '13px sans-serif';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        for (let r = 0; r < rows; r++) {
+            const top = TOP_MARGIN + r * LINE_HEIGHT;
+            if (waiting.has(r)) {
+                ctx.fillStyle = accent;
+                ctx.fillRect(gx + 2, top + 4, 4, LINE_HEIGHT - 8);
+                ctx.font = 'bold 13px sans-serif';
+            } else {
+                ctx.fillStyle = ruleColor;
+                ctx.font = '13px sans-serif';
+            }
+            ctx.fillText(String(r + 1), gx + GUTTER_WIDTH - 8, top + LINE_HEIGHT / 2);
+        }
+        ctx.strokeStyle = ruleColor;
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(gx + GUTTER_WIDTH, 0); ctx.lineTo(gx + GUTTER_WIDTH, h); ctx.stroke();
+    }
+
+    // Scrolling sideways moves the gutter along, so the pad is drawn again
+    let lastScrollLeft = 0, gutterFrame = 0;
+    area.addEventListener('scroll', () => {
+        if (area.scrollLeft === lastScrollLeft) return;
+        lastScrollLeft = area.scrollLeft;
+        if (!gutterFrame) gutterFrame = requestAnimationFrame(() => { gutterFrame = 0; redraw(); });
+    });
 
     function drawStroke(s) {
         if (s.points.length === 0) return;
@@ -261,7 +299,7 @@
         const p = pos(e);
         // pen or finger on a row number: a short tap opens the row menu
         if (e.pointerType === 'touch') touches.add(e.pointerId);
-        if (p.x < GUTTER_WIDTH && (e.pointerType === 'touch' || e.pointerType === 'pen')) {
+        if (onGutter(p.x) && (e.pointerType === 'touch' || e.pointerType === 'pen')) {
             canvas.setPointerCapture(e.pointerId);
             gutterTap = { id: e.pointerId, row: rowOfY(p.y), x: e.clientX, y: e.clientY, t: e.timeStamp };
             if (e.pointerType === 'touch') touchScroll = { id: e.pointerId, x: e.clientX, y: e.clientY };
@@ -282,7 +320,7 @@
             if (erasing.removed.length) redraw();
             return;
         }
-        if (p.x < writeStartX(rowOfY(p.y))) return;
+        if (p.x < writeStartX(rowOfY(p.y)) || onGutter(p.x)) return;
         current = { id: nextId++, pointerType: e.pointerType, points: [p] };
         clearTimeout(recognizeTimer);
     });
