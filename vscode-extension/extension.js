@@ -25,6 +25,7 @@ const path = require('path');
 const spacing = require('./lib/spacing.js');
 const wordAnalysis = require('./lib/wordanalysis.js');
 const { BundledRecognizer } = require('./lib/recognizer.js');
+const codefixes = require('./lib/codefixes.js');
 
 let bundled = null;            // the bundled recognition helper, started on first use
 let output = null;             // "Handwritten C#" output channel: the helper's messages and the timings
@@ -71,12 +72,15 @@ let refreshTimer = null;
 let lastMarkKey = '';
 let isCSharp = true;           // C# rules (spacing, unknown names) only for .cs files          // the mark the cursor is in, so the list opens once per tap
 
-let decoError, decoVocab, decoBoth;
+let decoError, decoVocab, decoBoth, decoFixed;
 
 function activate(context) {
     output = vscode.window.createOutputChannel('Handwritten C#');
     bundled = new BundledRecognizer(context.extensionPath, line => output.appendLine(line));
     context.subscriptions.push(output, { dispose: () => bundled.dispose() });
+    decoFixed = vscode.window.createTextEditorDecorationType({   // changed by a correction rule: dotted underline
+        borderColor: new vscode.ThemeColor('editorInfo.foreground'), borderStyle: 'none none dotted none', borderWidth: '0 0 2px 0'
+    });
     decoError = vscode.window.createTextEditorDecorationType({
         backgroundColor: 'rgba(255, 140, 0, 0.30)', borderColor: '#e8590c', borderStyle: 'none none solid none', borderWidth: '0 0 2px 0'
     });
@@ -88,7 +92,7 @@ function activate(context) {
     });
 
     context.subscriptions.push(
-        decoError, decoVocab, decoBoth,
+        decoError, decoVocab, decoBoth, decoFixed,
         vscode.commands.registerCommand('handwrittenCsharp.openPad', () => openPad(context)),
         vscode.commands.registerCommand('handwrittenCsharp.showAlternatives', () => showAlternativesAtCursor()),
         vscode.window.onDidChangeTextEditorVisibleRanges(e => {
@@ -252,6 +256,7 @@ async function recognize(msg) {
         const serverMs = Date.now() - received;
         lastErrorShown = '';   // working again: the next error is shown again
         const stale = msg.layoutVersion !== layoutVersion;
+        const doc = !stale && isCSharp ? await targetDoc() : null;
         if (!stale) {
             const regions = msg.regions || [];
             for (const r of msg.rows) {
@@ -265,6 +270,11 @@ async function recognize(msg) {
                 if (!rr || !rr.words.length) continue;
                 rowWords[r] = rr.words;
                 carryOverCorrections(old, rowWords[r], regions.filter(g => g.row === r));
+                if (isCSharp) {
+                    rowText[r] = textFromWords(r);
+                    const fixes = [...codefixes.fixRow(rowWords[r]), ...vocabularyFixes(r, doc)];
+                    for (const f of fixes) logEvent(`row ${r + 1} auto-fixed: "${f.from}" -> "${f.to}" (${codefixes.RULES[f.rule]})`);
+                }
                 rowText[r] = textFromWords(r);
             }
             for (const r of msg.rows) logEvent(`row ${r + 1} recognized: ${describeRow(r)}`);
@@ -496,12 +506,17 @@ function scheduleValidate() {
 // The data wordanalysis.js expects. Lines that did not come from the pad (typed, or already in the
 // file) are passed as typed text with no indentation, so the code it builds is the document's text.
 async function analysisData() {
-    const doc = await targetDoc();
+    return analysisDataFor(await targetDoc());
+}
+
+// forcedRow: a row being recognized right now, whose new text is not in the document yet
+function analysisDataFor(doc, forcedRow) {
     const data = { rows: {}, words: {}, indent: {}, override: {} };
     if (!doc) return data;
-    for (let r = 0; r < doc.lineCount; r++) {
-        const line = doc.lineAt(r).text;
-        const fromPad = rowOverride[r] === undefined && rowText[r] && line === lineFor(r);
+    const count = Math.max(doc.lineCount, forcedRow === undefined ? 0 : forcedRow + 1);
+    for (let r = 0; r < count; r++) {
+        const line = r < doc.lineCount ? doc.lineAt(r).text : '';
+        const fromPad = rowOverride[r] === undefined && rowText[r] && (r === forcedRow || line === lineFor(r));
         if (fromPad) {
             data.rows[r] = rowText[r];
             data.words[r] = rowWords[r];
@@ -555,19 +570,66 @@ async function refreshMarks() {
         analysis.rows[row].forEach((info, index) => {
             const word = (data.words[row] || [])[index];
             if (!word || word.checked) return;
-            const kind = classify(info);
+            // a word changed by a correction rule is marked too, so it can be tapped and changed back
+            const kind = classify(info) || (word.rule ? 'fixed' : null);
             if (!kind) return;
             marks.push({
                 row, index, kind,
                 start: info.range.start - 1, end: info.range.end - 1,   // 0-based, end exclusive
                 candidates: word.candidates.slice(),
                 errors: info.roslyn.map(d => ({ id: d.id, source: d.source, message: d.message })),
+                rule: word.rule, original: word.original,
                 unknownNames: info.unknownNames.slice()
             });
         });
     }
     applyDecorations();
     logNewMarks();
+}
+
+// ---- Correction rules that need the declared names (C# only) ----
+// The analysis of one word of a row that is being recognized
+function wordInfo(r, i, doc) {
+    rowText[r] = textFromWords(r);
+    const rows = wordAnalysis.analyse(analysisDataFor(doc, r), [], INDENT_SPACES).rows[r] || [];
+    return rows[i] || { unknownNames: [] };
+}
+
+// Rule "casing": Readline -> ReadLine. Rule "alternative": book -> bool, Cint -> (int, it -> int,
+// when the word has an unknown name and another reading of it has none and contains a known C# word.
+function vocabularyFixes(r, doc) {
+    const fixes = [];
+    const words = rowWords[r] || [];
+    for (let i = 0; i < words.length; i++) {
+        const w = words[i];
+        if (w.checked) continue;
+        let info = wordInfo(r, i, doc);
+        if (!info.unknownNames.length) continue;
+
+        let text = w.candidates[0];
+        for (const name of info.unknownNames) {
+            const known = codefixes.LOWER.get(name.toLowerCase());
+            if (known && known !== name) text = codefixes.replaceName(text, name, known);
+        }
+        if (text !== w.candidates[0]) {
+            fixes.push(codefixes.setTop(w, text, 'casing'));
+            info = wordInfo(r, i, doc);
+            if (!info.unknownNames.length) continue;
+        }
+
+        const before = { candidates: w.candidates.slice(), original: w.original, rule: w.rule };
+        for (let k = 1; k < before.candidates.length; k++) {
+            const alt = before.candidates[k];
+            if (!codefixes.addsKnownWord(before.candidates[0], alt)) continue;
+            const f = codefixes.setTop(w, alt, 'alternative');
+            if (wordInfo(r, i, doc).unknownNames.length === 0) { fixes.push(f); break; }
+            Object.assign(w, before, { candidates: before.candidates.slice() });   // not better: put it back
+            if (before.original === undefined) delete w.original;
+            if (before.rule === undefined) delete w.rule;
+        }
+    }
+    rowText[r] = textFromWords(r);
+    return fixes;
 }
 
 // Errors that mean "this row (or block) is not finished yet": ; ) } expected, expression expected,
@@ -598,6 +660,7 @@ function applyDecorations() {
         ed.setDecorations(decoError, ranges('error'));
         ed.setDecorations(decoVocab, ranges('vocab'));
         ed.setDecorations(decoBoth, ranges('both'));
+        ed.setDecorations(decoFixed, ranges('fixed'));
     }
 }
 
@@ -744,6 +807,7 @@ function logTypedLater(r) {
 // Logs each highlight once, with why the word is uncertain
 function logNewMarks() {
     for (const m of marks) {
+        if (m.kind === 'fixed') continue;   // logged as "auto-fixed" when it happened
         const why = [
             ...m.errors.map(d => `error ${[d.source, d.id].filter(Boolean).join(' ')}`),
             ...(m.unknownNames.length ? [`unknown name ${m.unknownNames.join(', ')}`] : [])
@@ -811,6 +875,7 @@ function showAlternativesAtCursor() {
 
 async function showAlternatives(mark) {
     const reasons = [
+        ...(mark.rule ? [`Changed automatically (${codefixes.RULES[mark.rule]}); recognized as "${mark.original}"`] : []),
         ...mark.errors.map(d => `${[d.source, d.id].filter(Boolean).join(' ')}: ${d.message}`),
         ...(mark.unknownNames.length ? [`Unknown name: ${mark.unknownNames.join(', ')}`] : [])
     ];
@@ -819,7 +884,7 @@ async function showAlternatives(mark) {
     if (others.length) items.push({ label: 'Other readings', kind: vscode.QuickPickItemKind.Separator });
     others.forEach((c, i) => items.push({ label: c, k: i + 1 }));
     items.push({ label: '', kind: vscode.QuickPickItemKind.Separator });
-    items.push({ label: '$(check) Keep as written', keep: true });
+    items.push({ label: mark.kind === 'fixed' ? `$(check) Keep "${mark.candidates[0]}"` : '$(check) Keep as written', keep: true });
     const pick = await vscode.window.showQuickPick(items, {
         title: `"${mark.candidates[0]}"  (row ${mark.row + 1})`,
         placeHolder: reasons.join('  |  ') || 'Choose the right reading'
