@@ -2,7 +2,7 @@
   "name": "handwritten-csharp",
   "displayName": "Handwritten C#",
   "description": "Write code with a stylus. Handwriting is recognized by the Windows ink recognizer, bundled with the extension, and written into the editor. Built and tested for C#.",
-  "version": "0.0.13",
+  "version": "0.0.14",
   "publisher": "oheneba",
   "license": "MIT",
   "repository": {
@@ -85,7 +85,7 @@
       "editor/title": [
         {
           "command": "handwrittenCsharp.openPad",
-          "when": "resourceExtname == .cs",
+          "when": "!activeWebviewPanelId",
           "group": "navigation"
         }
       ]

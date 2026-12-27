@@ -111,7 +111,7 @@ function post(msg) { panel?.webview.postMessage(msg); }
 function openPad(context) {
     const editor = vscode.window.activeTextEditor;
     if (!editor) {
-        vscode.window.showWarningMessage('Open a .cs file first, then open the writing pad.');
+        vscode.window.showWarningMessage('Open a code file first, then open the writing pad.');
         return;
     }
     if (panel) {

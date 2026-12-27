@@ -9,7 +9,7 @@ Step 4: errors come from VS Code (the C# extension) instead of the server's own 
 ## Use
 1. Start the Handwritten_IDE server on the Windows machine (port 5000). It is used only for
    handwriting recognition (`/api/recognize`).
-2. Open a `.cs` file, then run **Handwritten C#: Open Writing Pad** from the Command Palette.
+2. Open a code file, then tap the pen button in the editor's title bar (or run **Handwritten C#: Open Writing Pad** from the Command Palette).
 3. Write with the stylus. Use a finger to scroll the pad.
 
 Setting `handwrittenCsharp.serverUrl` changes the server address (default `http://localhost:5000`).
