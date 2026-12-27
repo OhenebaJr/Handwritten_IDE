@@ -22,7 +22,6 @@
     const TAP_MAX_MS = 500;          // longest press that still counts as a tap
     const INDENT_WIDTH = 40;         // px of one indent step (equals 4 spaces in the code)
     const ERASER_RADIUS = 10;        // px around the pen tip that counts as touching a stroke
-    const SCROLL_ECHO_MS = 400;      // our own scroll events this soon after a sync are ignored
 
     const area = document.getElementById('area');
     const canvas = document.getElementById('ink');
@@ -49,8 +48,6 @@
     let requestId = 0;
     let layoutVersion = 0;           // bumped on insert/delete row; stale results are recognized again
     const pending = {};              // request id -> { sentAt, rows, bytes, line }
-    let ignoreScrollUntil = 0;
-    let lastSentTopRow = -1;
 
     // ---- Layout ----
     function canvasHeight() { return TOP_MARGIN + rows * LINE_HEIGHT; }
@@ -559,26 +556,6 @@
         menu.style.top = (b.bottom + 4) + 'px';
     });
 
-    // ---- Scroll sync (by row: pad row N at the top = editor line N at the top) ----
-    let scrollTimer = null;
-    area.addEventListener('scroll', () => {
-        if (performance.now() < ignoreScrollUntil) return;
-        clearTimeout(scrollTimer);
-        scrollTimer = setTimeout(() => {
-            const topRow = Math.max(0, Math.round((area.scrollTop - TOP_MARGIN) / LINE_HEIGHT));
-            if (topRow === lastSentTopRow) return;
-            lastSentTopRow = topRow;
-            vscode.postMessage({ type: 'padScroll', topRow });
-        }, 80);
-    });
-
-    function scrollToRow(row) {
-        if (row + MIN_EMPTY_ROWS > rows) { rows = row + MIN_EMPTY_ROWS; resize(); }
-        ignoreScrollUntil = performance.now() + SCROLL_ECHO_MS;
-        lastSentTopRow = row;
-        area.scrollTop = row === 0 ? 0 : TOP_MARGIN + row * LINE_HEIGHT;
-    }
-
     // ---- Messages from the extension ----
     window.addEventListener('message', e => {
         const msg = e.data;
@@ -611,8 +588,6 @@
                 dirtyRegions = dirtyRegions.concat(p.regions || []);
             }
             // the extension shows the error as a notification
-        } else if (msg.type === 'editorScroll') {
-            scrollToRow(msg.topLine);
         } else if (msg.type === 'settings') {
             applySettings(msg);
         } else if (msg.type === 'load') {

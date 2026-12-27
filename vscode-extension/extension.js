@@ -43,7 +43,6 @@ const typedTimers = {};        // row -> timer: a typed row is logged once typin
 let loggedMarks = new Set();   // highlights already logged, so each is logged once
 
 const INDENT_SPACES = 4;       // spaces per indent step of the pad
-const SCROLL_ECHO_MS = 400;    // scroll events this soon after our own scroll are ignored
 const REFRESH_DELAY_MS = 300;
 const SAVE_DELAY_MS = 1000;    // the handwriting file is written this long after the last change
 const INK_FORMAT = 'handwritten-csharp-ink';
@@ -52,7 +51,6 @@ const INK_VERSION = 1;   // wait for a short pause before the highlights are wor
 let panel = null;              // the writing pad, only one at a time
 let targetUri = null;          // the document the pad writes into
 let layoutVersion = 0;         // bumped on every row insert/delete; stale recognition results are not written
-let lastRevealAt = 0;
 let ownEdits = 0;              // > 0 while this extension is editing the document
 
 // ---- Row state (row index = 0-based line number) ----
@@ -95,12 +93,6 @@ function activate(context) {
         decoError, decoVocab, decoBoth, decoFixed,
         vscode.commands.registerCommand('handwrittenCsharp.openPad', () => openPad(context)),
         vscode.commands.registerCommand('handwrittenCsharp.showAlternatives', () => showAlternativesAtCursor()),
-        vscode.window.onDidChangeTextEditorVisibleRanges(e => {
-            if (!panel || !isTarget(e.textEditor.document)) return;
-            if (Date.now() - lastRevealAt < SCROLL_ECHO_MS) return;
-            const top = e.visibleRanges.length ? e.visibleRanges[0].start.line : 0;
-            post({ type: 'editorScroll', topLine: top });
-        }),
         vscode.window.onDidChangeTextEditorSelection(e => onSelection(e)),
         vscode.window.onDidChangeVisibleTextEditors(() => applyDecorations()),
         vscode.workspace.onDidChangeTextDocument(e => onDocumentChange(e)),
@@ -196,9 +188,6 @@ async function handleMessage(msg) {
             remapState(r => (r === msg.row ? null : r > msg.row ? r - 1 : r));
             await deleteLine(msg.row);
             scheduleValidate();
-            return;
-        case 'padScroll':
-            revealLine(msg.topRow);
             return;
     }
 }
@@ -918,15 +907,6 @@ async function keepWord(row, index) {
     w.method = 'kept';
     logEvent(`row ${row + 1} kept as written: "${w.candidates[0]}"`);
     scheduleValidate();
-}
-
-// ---- Scrolling ----
-function revealLine(row) {
-    const editor = targetEditors()[0];
-    if (!editor) return;
-    const line = Math.max(0, Math.min(row, editor.document.lineCount - 1));
-    lastRevealAt = Date.now();
-    editor.revealRange(new vscode.Range(line, 0, line, 0), vscode.TextEditorRevealType.AtTop);
 }
 
 function padHtml(webview, context) {
