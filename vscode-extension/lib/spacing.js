@@ -10,23 +10,37 @@
         'if else for foreach while switch catch lock using return in is new throw await case when and or not'.split(' '));
 
     // Is the end of this text inside a string literal or a // comment?
+    // Code inside the {braces} of an interpolated string ($"...{name.Length}...") counts as code.
+    // (Added in the VS Code extension; the web app's version treated the whole $"..." as string.)
     function inStringOrComment(text) {
-        let inString = false;
+        const stack = [];          // open strings: { interp, braces }; braces > 0 = inside {code}
         for (let i = 0; i < text.length; i++) {
             const c = text[i];
-            if (inString) {
+            const top = stack[stack.length - 1];
+            if (top && top.braces === 0) {                 // inside string text
                 if (c === '\\') i++;
-                else if (c === '"') inString = false;
+                else if (c === '"') stack.pop();
+                else if (top.interp && c === '{') {
+                    if (text[i + 1] === '{') i++;          // {{ is a literal brace
+                    else top.braces = 1;
+                }
+                continue;
             }
-            else if (c === '"') inString = true;
+            if (top && c === '{') top.braces++;
+            else if (top && c === '}') top.braces--;
+            else if (c === '"') stack.push({ interp: text[i - 1] === '$', braces: 0 });
             else if (c === '/' && text[i + 1] === '/') return true;
         }
-        return inString;
+        const top = stack[stack.length - 1];
+        return !!top && top.braces === 0;
     }
 
     // left = the line built so far, right = the next word
     function needsSpace(left, right) {
         if (inStringOrComment(left)) return true;
+
+        // Interpolated or verbatim string: "$" + "\"Name...", "@" + "\"C:\\..."
+        if (/(^|[^A-Za-z0-9_])[$@]$/.test(left) && right.startsWith('"')) return false;
 
         // Member access: "Console." + "WriteLine", or "Console" + ".WriteLine"
         if (/[A-Za-z0-9_)\]]\.$/.test(left) && /^[A-Za-z_]/.test(right)) return false;
@@ -64,7 +78,7 @@
         return words.map((word, i) => seps[i] + word).join('');
     }
 
-    const api = { join, separators, needsSpace };
+    const api = { join, separators, needsSpace, inStringOrComment };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else root.spacing = api;
 })(typeof window !== 'undefined' ? window : globalThis);
