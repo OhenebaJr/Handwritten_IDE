@@ -1,0 +1,106 @@
+{
+  "name": "handwritten-csharp",
+  "displayName": "Handwritten C#",
+  "description": "Write code with a stylus. Handwriting is recognized by the Windows ink recognizer, bundled with the extension, and written into the editor. Built and tested for C#.",
+  "version": "0.0.15",
+  "publisher": "oheneba",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/OhenebaJr/Handwritten_IDE"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "commands": [
+      {
+        "command": "handwrittenCsharp.openPad",
+        "category": "Handwritten C#",
+        "title": "Open Writing Pad",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "handwrittenCsharp.showAlternatives",
+        "category": "Handwritten C#",
+        "title": "Show Alternatives for Word"
+      },
+      {
+        "command": "handwrittenCsharp.chooseRecognizer",
+        "category": "Handwritten C#",
+        "title": "Choose Handwriting Recognizer"
+      }
+    ],
+    "configuration": {
+      "title": "Handwritten C#",
+      "properties": {
+        "handwrittenCsharp.serverUrl": {
+          "type": "string",
+          "default": "",
+          "description": "Leave empty to use the recognizer bundled with the extension (Windows only). Set to the address of a Handwritten_IDE server (for example http://localhost:5000) to recognize there instead.",
+          "order": 5
+        },
+        "handwrittenCsharp.recognitionDelay": {
+          "type": "number",
+          "default": 800,
+          "minimum": 200,
+          "maximum": 3000,
+          "order": 1,
+          "markdownDescription": "Pause in milliseconds after you lift the pen before the changed rows are recognized. Shorter feels faster; longer lets you write a whole line before it is recognized."
+        },
+        "handwrittenCsharp.rowHeight": {
+          "type": "number",
+          "default": 35,
+          "minimum": 25,
+          "maximum": 70,
+          "order": 2,
+          "markdownDescription": "Height of a writing row in pixels. Applies when the writing pad is opened. Files with saved handwriting keep the row height they were written with."
+        },
+        "handwrittenCsharp.inkWidth": {
+          "type": "number",
+          "default": 2,
+          "minimum": 1,
+          "maximum": 6,
+          "order": 3,
+          "markdownDescription": "Thickness of the ink in pixels."
+        },
+        "handwrittenCsharp.fingerWriting": {
+          "type": "boolean",
+          "default": false,
+          "order": 4,
+          "markdownDescription": "Also write with a finger, for devices without a stylus. One finger writes and two fingers scroll the pad. When off, only a stylus writes and a finger scrolls."
+        },
+        "handwrittenCsharp.testLog": {
+          "type": "boolean",
+          "default": false,
+          "order": 6,
+          "markdownDescription": "Also write the log of the **Handwritten C#** output panel to `<file>.log.txt` next to the code file: every recognized row with all the readings of each word, every highlight, correction and typed row, and the timings. For test sessions."
+        },
+        "handwrittenCsharp.recognizer": {
+          "type": "string",
+          "default": "",
+          "order": 0,
+          "scope": "machine",
+          "markdownDescription": "The Windows handwriting recognizer to use, by name. Empty uses the Windows default. [Choose from the recognizers installed on this PC](command:handwrittenCsharp.chooseRecognizer). Applies to the recognizer bundled with the extension."
+        }
+      }
+    },
+    "menus": {
+      "editor/title": [
+        {
+          "command": "handwrittenCsharp.openPad",
+          "when": "!activeWebviewPanelId",
+          "group": "navigation"
+        }
+      ]
+    }
+  }
+}

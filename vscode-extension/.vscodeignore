@@ -1,0 +1,5 @@
+.vscode/**
+*.vsix
+recognizer/**
+bin/recognizer/*.exe
+bin/recognizer/*.pdb

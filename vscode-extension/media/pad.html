@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src {{csp}}; style-src {{csp}}; script-src 'nonce-{{nonce}}';">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="{{style}}">
+<title>Writing Pad</title>
+</head>
+<body>
+<div id="bar">
+  <div class="seg" role="group" aria-label="Tool">
+    <button id="penBtn" class="active" aria-pressed="true" title="Write">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/></svg>Pen</button>
+    <button id="eraserBtn" aria-pressed="false" title="Erase whole strokes">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 20l-4-4 10-10 6 6-8 8z"/><path d="M9 11l6 6"/><path d="M8 20h12"/></svg>Eraser</button>
+  </div>
+  <button id="undoBtn" disabled title="Undo the last stroke or eraser swipe">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>Undo</button>
+  <span class="spacer"></span>
+  <button id="clearBtn" class="danger" title="Remove all handwriting and its code">Clear</button>
+</div>
+<div id="area"><canvas id="ink"></canvas></div>
+<div id="menuBackdrop" hidden></div>
+<div id="rowMenu" hidden></div>
+<script nonce="{{nonce}}" src="{{script}}"></script>
+</body>
+</html>
