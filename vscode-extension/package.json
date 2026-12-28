@@ -2,9 +2,13 @@
   "name": "handwritten-csharp",
   "displayName": "Handwritten C#",
   "description": "Write code with a stylus. Handwriting is recognized by the Windows ink recognizer, bundled with the extension, and written into the editor. Built and tested for C#.",
-  "version": "0.0.15",
-  "publisher": "oheneba",
+  "version": "1.0.0",
+  "publisher": "OhenebaBosompem",
   "license": "MIT",
+  "icon": "media/icon.png",
+  "bugs": {
+    "url": "https://github.com/OhenebaJr/Handwritten_IDE/issues"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/OhenebaJr/Handwritten_IDE"
@@ -13,7 +17,15 @@
     "vscode": "^1.90.0"
   },
   "categories": [
-    "Other"
+    "Other",
+    "Education"
+  ],
+  "keywords": [
+    "handwriting",
+    "pen",
+    "stylus",
+    "ink",
+    "csharp"
   ],
   "extensionKind": [
     "workspace"

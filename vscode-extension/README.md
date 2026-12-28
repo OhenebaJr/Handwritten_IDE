@@ -125,4 +125,5 @@ concept it is built on.
 
 ## License
 
-MIT
+MIT. The bundled recognizer helper also includes two unmodified Microsoft files that are under
+their own terms; see THIRD-PARTY-NOTICES.md in the extension.

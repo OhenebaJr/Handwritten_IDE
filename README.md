@@ -51,4 +51,6 @@ checked with Roslyn and run on the server.
 
 ## License
 
-The VS Code extension is under the [MIT license](vscode-extension/LICENSE).
+The whole repository, the web app and the VS Code extension, is under the [MIT license](LICENSE).
+The extension also bundles two Microsoft files under their own terms; see
+[THIRD-PARTY-NOTICES.md](vscode-extension/THIRD-PARTY-NOTICES.md).
