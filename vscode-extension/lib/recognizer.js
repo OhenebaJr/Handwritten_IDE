@@ -9,7 +9,8 @@ const path = require('path');
 const REQUEST_TIMEOUT_MS = 20000;   // the first request also waits for the helper to start
 
 class BundledRecognizer {
-    constructor(extensionPath, log) {
+    constructor(extensionPath, log, warn) {
+        this.warn = warn || (() => { });   // the chosen recognizer is not installed (the default was used)
         this.dll = path.join(extensionPath, 'bin', 'recognizer', 'HandwritingRecognizer.dll');
         this.log = log || (() => { });
         this.proc = null;
@@ -56,6 +57,7 @@ class BundledRecognizer {
                     if (!p) continue;
                     this.pending.delete(msg.id);
                     clearTimeout(p.timer);
+                    if (msg.warning) this.warn(msg.warning);
                     if (msg.ok) p.resolve(msg.result); else p.reject(new Error(msg.error || 'recognition failed'));
                 }
             });
@@ -101,7 +103,11 @@ class BundledRecognizer {
         });
     }
 
-    recognize(strokes) { return this.send('recognize', { strokes }); }
+    // recognizer: an installed recognizer's name, or empty for the Windows default
+    recognize(strokes, recognizer) { return this.send('recognize', { strokes, recognizer: recognizer || '' }); }
+
+    // The recognizers installed on this PC (asked again, so newly installed ones are included)
+    listRecognizers() { return this.send('recognizers', {}); }
 
     // Stops the helper; everything still waiting fails and the next request starts a new one
     restart(reason) {

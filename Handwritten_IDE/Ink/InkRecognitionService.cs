@@ -21,8 +21,17 @@ namespace Handwritten_IDE.Ink
             return container.GetRecognizers().Select(r => r.Name).ToList();
         }
 
-        public static async Task<List<RowResult>> RecognizeAsync(RecognizeRequest request)
+        // recognizerName: one of the names ListRecognizers returns, or null for the Windows default.
+        // The web app does not pass one; the VS Code extension passes the user's choice.
+        public static async Task<List<RowResult>> RecognizeAsync(RecognizeRequest request, string? recognizerName = null)
         {
+            InkRecognizer? chosen = null;
+            if (!string.IsNullOrEmpty(recognizerName))
+            {
+                chosen = new InkRecognizerContainer().GetRecognizers().FirstOrDefault(r => r.Name == recognizerName)
+                    ?? throw new ArgumentException($"The handwriting recognizer '{recognizerName}' is not installed.");
+            }
+
             var results = new List<RowResult>();
 
             foreach (var rowGroup in request.Strokes.GroupBy(s => s.Row).OrderBy(g => g.Key))
@@ -47,6 +56,7 @@ namespace Handwritten_IDE.Ink
                 }
 
                 var container = new InkRecognizerContainer();
+                if (chosen != null) container.SetDefaultRecognizer(chosen);
                 var recognized = await container.RecognizeAsync(strokeContainer, InkRecognitionTarget.All);
 
                 var words = recognized.Select(r =>

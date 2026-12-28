@@ -30,6 +30,7 @@ const codefixes = require('./lib/codefixes.js');
 let bundled = null;            // the bundled recognition helper, started on first use
 let output = null;             // "Handwritten C#" output channel: the helper's messages and the timings
 let lastErrorShown = '';       // the last recognition error shown as a notification
+let lastWarningShown = '';     // the last "recognizer not installed" warning shown
 
 // ---- Test log ----
 // Every recognition (all readings of every word), correction, typed row and highlight goes to the
@@ -74,7 +75,10 @@ let decoError, decoVocab, decoBoth, decoFixed;
 
 function activate(context) {
     output = vscode.window.createOutputChannel('Handwritten C#');
-    bundled = new BundledRecognizer(context.extensionPath, line => output.appendLine(line));
+    bundled = new BundledRecognizer(context.extensionPath, line => output.appendLine(line), warning => {
+        logEvent(warning);
+        if (warning !== lastWarningShown) { lastWarningShown = warning; vscode.window.showWarningMessage(warning); }
+    });
     context.subscriptions.push(output, { dispose: () => bundled.dispose() });
     decoFixed = vscode.window.createTextEditorDecorationType({   // changed by a correction rule: dotted underline
         borderColor: new vscode.ThemeColor('editorInfo.foreground'), borderStyle: 'none none dotted none', borderWidth: '0 0 2px 0'
@@ -93,6 +97,7 @@ function activate(context) {
         decoError, decoVocab, decoBoth, decoFixed,
         vscode.commands.registerCommand('handwrittenCsharp.openPad', () => openPad(context)),
         vscode.commands.registerCommand('handwrittenCsharp.showAlternatives', () => showAlternativesAtCursor()),
+        vscode.commands.registerCommand('handwrittenCsharp.chooseRecognizer', () => chooseRecognizer()),
         vscode.window.onDidChangeTextEditorSelection(e => onSelection(e)),
         vscode.window.onDidChangeVisibleTextEditors(() => applyDecorations()),
         vscode.workspace.onDidChangeTextDocument(e => onDocumentChange(e)),
@@ -201,13 +206,14 @@ function serverUrl() {
 async function recognizeStrokes(strokes) {
     const url = serverUrl();
     if (!url) {
+        const recognizer = chosenRecognizer();
         try {
-            return await bundled.recognize(strokes);
+            return await bundled.recognize(strokes, recognizer);
         } catch (err) {
             // the helper stopped or hung: it is started again, so try this row once more
             if (bundled.problem()) throw err;
             logEvent(`Retrying after: ${err.message}`);
-            return bundled.recognize(strokes);
+            return bundled.recognize(strokes, recognizer);
         }
     }
     const res = await fetch(url + '/api/recognize', {
@@ -748,7 +754,7 @@ function startLog() {
     logLines = [];
     logBefore = null;
     loggedMarks = new Set();
-    const source = serverUrl() ? `server ${serverUrl()}` : 'bundled recognizer';
+    const source = serverUrl() ? `server ${serverUrl()}` : `bundled recognizer: ${chosenRecognizer() || 'Windows default'}`;
     logEvent(`=== ${new Date().toISOString()}  ${path.basename(targetUri.path)}  (${source}) ===`);
 }
 
@@ -808,6 +814,35 @@ function logNewMarks() {
     }
 }
 
+// ---- Choosing the recognizer ----
+function chosenRecognizer() {
+    return String(setting('recognizer', '') || '').trim();
+}
+
+// Lists the recognizers installed on this PC and stores the choice in the setting
+async function chooseRecognizer() {
+    if (serverUrl()) {
+        vscode.window.showInformationMessage('Recognizers can be chosen for the recognizer bundled with the extension. '
+            + 'handwrittenCsharp.serverUrl is set, so the Handwritten_IDE server recognizes with the Windows default.');
+        return;
+    }
+    let installed;
+    try { installed = await bundled.listRecognizers(); }
+    catch (err) { vscode.window.showErrorMessage(err.message); return; }
+    const current = chosenRecognizer();
+    const items = [
+        { label: 'Windows default', description: current ? '' : 'in use', detail: 'The recognizer set in Windows (language settings)', value: '' },
+        ...installed.map(name => ({ label: name, description: name === current ? 'in use' : '', value: name }))
+    ];
+    if (current && !installed.includes(current)) {
+        items.push({ label: current, description: 'in use, but not installed on this PC', value: current });
+    }
+    const pick = await vscode.window.showQuickPick(items, { title: 'Handwriting recognizer', placeHolder: 'Used for the next rows you write' });
+    if (!pick || pick.value === current) return;
+    await vscode.workspace.getConfiguration('handwrittenCsharp').update('recognizer', pick.value, vscode.ConfigurationTarget.Global);
+    vscode.window.showInformationMessage(`Handwriting recognizer: ${pick.label}`);
+}
+
 // ---- Settings ----
 function setting(name, fallback) {
     const v = vscode.workspace.getConfiguration('handwrittenCsharp').get(name);
@@ -831,6 +866,10 @@ function padSettings() {
 
 function onSettingsChange(e) {
     if (!panel || !e.affectsConfiguration('handwrittenCsharp')) return;
+    if (e.affectsConfiguration('handwrittenCsharp.recognizer')) {
+        lastWarningShown = '';
+        logEvent(`Recognizer changed to: ${chosenRecognizer() || 'Windows default'}`);
+    }
     post({ type: 'settings', ...padSettings() });
     if (e.affectsConfiguration('handwrittenCsharp.rowHeight')) {
         vscode.window.showInformationMessage('The new row height applies when the writing pad is opened again. '

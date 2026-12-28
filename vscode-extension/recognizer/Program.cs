@@ -1,9 +1,12 @@
 // Recognition helper for the VS Code extension.
 // The extension starts this program and talks to it through standard input and output, one JSON
 // object per line, so no web server or network port is needed:
-//   request:  {"id":1,"cmd":"recognize","strokes":[...]}   (same strokes as POST /api/recognize)
+//   request:  {"id":1,"cmd":"recognize","strokes":[...],"recognizer":"..."}   (same strokes as
+//             POST /api/recognize; "recognizer" is optional: an installed recognizer's name)
 //             {"id":2,"cmd":"recognizers"}
 //   response: {"id":1,"ok":true,"result":[...]}              (same rows as /api/recognize returns)
+//             {"id":1,"ok":true,"result":[...],"warning":"..."}   (the chosen recognizer is not
+//                                                               installed: the Windows default was used)
 //             {"id":1,"ok":false,"error":"..."}
 // When it starts, it writes {"ready":true,"recognizers":[...]} so the extension can tell the user
 // if Windows has no handwriting recognizer installed.
@@ -33,13 +36,24 @@ while ((line = Console.ReadLine()) != null)
         var root = doc.RootElement;
         id = root.GetProperty("id").GetInt32();
         var cmd = root.GetProperty("cmd").GetString();
-        object result = cmd switch
+        string? warning = null;
+        object result;
+        if (cmd == "recognize")
         {
-            "recognize" => await InkRecognitionService.RecognizeAsync(root.Deserialize<RecognizeRequest>(json)!),
-            "recognizers" => InkRecognitionService.ListRecognizers(),
-            _ => throw new InvalidOperationException($"unknown command '{cmd}'")
-        };
-        Write(new { id, ok = true, result });
+            var name = root.TryGetProperty("recognizer", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() : null;
+            if (!string.IsNullOrEmpty(name) && !recognizers.Contains(name))
+            {
+                warning = $"The handwriting recognizer '{name}' is not installed on this PC. The Windows default was used.";
+                name = null;
+            }
+            result = await InkRecognitionService.RecognizeAsync(root.Deserialize<RecognizeRequest>(json)!, name);
+        }
+        else if (cmd == "recognizers")
+        {
+            result = recognizers = InkRecognitionService.ListRecognizers();   // also picks up newly installed ones
+        }
+        else throw new InvalidOperationException($"unknown command '{cmd}'");
+        Write(new { id, ok = true, result, warning });
     }
     catch (Exception ex)
     {
